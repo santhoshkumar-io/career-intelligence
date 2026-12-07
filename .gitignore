@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+
+# Real resumes and job posts used to test by hand. Personal data: never commit.
+local_test_files/
