@@ -1,0 +1,4 @@
+Arjun Mehta has worked as a backend developer at Fabrikam Software since August 2021, where he
+builds payment APIs in Java and Spring Boot. Before that he spent two years, from 2019 to 2021,
+at Tailspin Labs writing data jobs in Python and SQL. He studied computer engineering at
+VIT Vellore and finished in 2019. He knows Docker, PostgreSQL and AWS.

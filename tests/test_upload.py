@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from core.upload import MAX_FILE_BYTES, Upload, Uploads, check_file, check_job_count
+from tests.fakes import FakeFiller
 from tests.test_doc_type import JOB_POST, RESUME
 
 CV1 = Upload("cv1.txt", RESUME.encode())
@@ -46,7 +47,7 @@ def test_five_job_posts_allowed_six_blocked():
 
 
 def test_six_job_posts_are_not_read_or_kept():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     with patch("core.upload.read_file") as reader:
         result = up.offer_jobs([job(f"j{i}.txt", i) for i in range(6)])
     assert result.blocked.startswith("Up to 5 job posts")
@@ -55,7 +56,7 @@ def test_six_job_posts_are_not_read_or_kept():
 
 
 def test_limit_counts_job_posts_already_kept():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_jobs([job(f"j{i}.txt", i) for i in range(4)])
     assert up.offer_jobs([job("a.txt", 10), job("b.txt", 11)]).blocked
     assert len(up.jobs) == 4
@@ -65,14 +66,14 @@ def test_limit_counts_job_posts_already_kept():
 
 
 def test_job_posts_are_kept():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     result = up.offer_jobs([job("a.txt", 1), job("b.txt", 2)])
     assert [j.name for j in up.jobs] == ["a.txt", "b.txt"]
     assert result.skipped == [] and result.errors == []
 
 
 def test_copies_of_a_job_post_are_removed():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     a = job("a.txt", 1)
     result = up.offer_jobs([a, Upload("a copy.txt", a.data)])
     assert [j.name for j in up.jobs] == ["a.txt"]
@@ -80,7 +81,7 @@ def test_copies_of_a_job_post_are_removed():
 
 
 def test_copy_of_the_resume_is_removed():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     result = up.offer_jobs([Upload("cv.txt", CV1.data)])
     assert up.jobs == []
@@ -88,7 +89,7 @@ def test_copy_of_the_resume_is_removed():
 
 
 def test_a_different_resume_in_job_box_is_removed():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     result = up.offer_jobs([CV2, job("real.txt", 1)])
     assert [j.name for j in up.jobs] == ["real.txt"]
@@ -96,14 +97,14 @@ def test_a_different_resume_in_job_box_is_removed():
 
 
 def test_unreadable_job_post_is_an_error():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     result = up.offer_jobs([Upload("scan.pdf", b"not a pdf")])
     assert result.errors[0].startswith("scan.pdf: Can't read this file")
     assert up.jobs == []
 
 
 def test_remove_job():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_jobs([job("a.txt", 1), job("b.txt", 2)])
     up.remove_job(up.jobs[0].id)
     assert [j.name for j in up.jobs] == ["b.txt"]
@@ -113,20 +114,20 @@ def test_remove_job():
 
 
 def test_first_resume_is_kept():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     assert up.offer_resume(CV1) is None
     assert up.resume.name == "cv1.txt" and up.pending_resume is None
 
 
 def test_same_resume_again_changes_nothing():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     up.offer_resume(Upload("renamed.txt", CV1.data))
     assert up.resume.name == "cv1.txt" and up.pending_resume is None
 
 
 def test_second_resume_asks_then_yes_replaces():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     up.offer_resume(CV2)
     assert up.resume.name == "cv1.txt" and up.pending_resume.name == "cv2.txt"
@@ -135,7 +136,7 @@ def test_second_resume_asks_then_yes_replaces():
 
 
 def test_second_resume_no_keeps_current():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     up.offer_resume(CV2)
     up.keep_current_resume()
@@ -143,7 +144,7 @@ def test_second_resume_no_keeps_current():
 
 
 def test_unreadable_second_resume_does_not_ask():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     error = up.offer_resume(Upload("scan.pdf", b"not a pdf"))
     assert error.startswith("scan.pdf: Can't read this file")
@@ -151,7 +152,7 @@ def test_unreadable_second_resume_does_not_ask():
 
 
 def test_remove_resume():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     up.remove_resume()
     assert up.resume is None
@@ -161,7 +162,7 @@ def test_remove_resume():
 
 
 def test_job_post_in_resume_box_is_removed():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     error = up.offer_resume(JD_IN_RESUME_BOX)
     assert error == (
         "software_engineer.txt looks like a job post, not a resume, so it was removed. "
@@ -171,7 +172,67 @@ def test_job_post_in_resume_box_is_removed():
 
 
 def test_job_post_in_resume_box_leaves_current_resume_alone():
-    up = Uploads()
+    up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
     assert up.offer_resume(JD_IN_RESUME_BOX) is not None
     assert up.resume.name == "cv1.txt" and up.pending_resume is None
+
+
+# ---------- V2: GPT's second opinion ----------
+
+RECIPE = Upload("recipe.txt", b"Banana bread. Ingredients: 3 bananas, 2 cups flour. Bake 60 min.")
+
+
+def test_gpt_is_not_called_when_word_check_says_wrong_box():
+    filler = FakeFiller()
+    up = Uploads(filler=filler)
+    up.offer_resume(JD_IN_RESUME_BOX)
+    assert filler.calls == 0
+
+
+def test_kept_files_have_their_form():
+    up = Uploads(filler=FakeFiller())
+    up.offer_resume(CV1)
+    up.offer_jobs([job("a.txt", 1)])
+    assert up.resume.form.document_type == "resume"
+    assert up.jobs[0].form.document_type == "job_post"
+
+
+def test_recipe_is_neither():
+    up = Uploads(filler=FakeFiller(says={"Banana": "other"}))
+    assert "doesn't look like a resume or a job post" in up.offer_resume(RECIPE)
+    assert up.resume is None and up.unsure == []
+
+
+def test_unclear_file_gpt_says_other_box_is_wrong_box():
+    up = Uploads(filler=FakeFiller(says={"Banana": "job_post"}))
+    assert "looks like a job post, not a resume" in up.offer_resume(RECIPE)
+
+
+def test_disagreement_waits_for_the_user_then_yes_keeps():
+    up = Uploads(filler=FakeFiller(says={"Jane Doe": "job_post"}))
+    assert up.offer_resume(CV1) is None
+    assert up.resume is None and up.unsure[0].question == "Is this your resume?"
+    up.confirm_unsure(CV1.id)
+    assert up.resume.name == "cv1.txt" and up.unsure == []
+
+
+def test_disagreement_no_removes():
+    up = Uploads(filler=FakeFiller(says={"Job 1.": "resume"}))
+    up.offer_jobs([job("a.txt", 1)])
+    assert up.unsure[0].question == "Is this a job post?"
+    up.reject_unsure(up.unsure[0].file.id)
+    assert up.jobs == [] and up.unsure == []
+
+
+def test_files_waiting_on_a_question_count_toward_the_limit():
+    up = Uploads(filler=FakeFiller(says={"Job 0.": "resume"}))
+    up.offer_jobs([job(f"j{i}.txt", i) for i in range(5)])
+    assert len(up.jobs) == 4 and len(up.unsure) == 1
+    assert up.offer_jobs([job("extra.txt", 9)]).blocked
+
+
+def test_gpt_error_is_a_message_and_nothing_is_kept():
+    up = Uploads()  # real filler, but conftest blanks the key
+    assert up.offer_resume(CV1) == "cv1.txt: No OpenAI API key. Add OPENAI_API_KEY to .env."
+    assert up.resume is None

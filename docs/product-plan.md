@@ -242,10 +242,12 @@ What the user sees, for a file in the resume box:
 |---|---|---|
 | Resume | Word check says resume (or is unclear) and GPT says `resume` | Nothing. Carry on. |
 | Job post | Word check says job post (or is unclear) and GPT says `job_post` | "X looks like a job post, not a resume, so it was removed. Put job posts in the job posts box." Nothing is kept. |
-| Unclear | The two checks disagree | "Is this your resume?" Yes / No. |
+| Unclear | The two checks disagree (word check says resume, GPT says `job_post` or `other`) | "Is this your resume?" Yes keeps it, "No, remove it" removes it. |
 | Neither | GPT says `other` and the word check doesn't clearly say resume or job post | "This doesn't look like a resume or a job post." Nothing is saved. |
 
-A file in the job posts box works the same way the other way round: "X looks like a resume, not a job post, so it was removed. Put your resume in the resume box."
+A file in the job posts box works the same way the other way round: "X looks like a resume, not a job post, so it was removed. Put your resume in the resume box." When the checks disagree there, the question is "Is this a job post?". A file waiting on that question counts toward the 5 job posts.
+
+If the word check already says the file belongs in the other box, GPT isn't called: the file is removed straight away (V1 rule, and one call saved).
 
 ### Limits
 - Up to 5 job posts, 1 resume, PDF or .txt, under 5 MB each

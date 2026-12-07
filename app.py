@@ -2,7 +2,8 @@
 
 import streamlit as st
 
-from core.upload import ALLOWED_TYPES, MAX_FILE_MB, MAX_JOB_POSTS, Upload, Uploads
+from core.models import JobForm, ResumeForm
+from core.upload import ALLOWED_TYPES, MAX_FILE_MB, MAX_JOB_POSTS, KeptFile, Upload, Uploads
 
 st.set_page_config(page_title="Career Intelligence Assistant")
 st.title("Career Intelligence Assistant")
@@ -23,6 +24,49 @@ def show_text(name: str, text: str) -> None:
         st.text(text)
 
 
+def bullets(items: list[str]) -> str:
+    return "\n".join(f"- {i}" for i in items) or "_None found_"
+
+
+def show_resume_form(form: ResumeForm) -> None:
+    st.markdown("**Skills:** " + (", ".join(form.skills) or "_none found_"))
+    st.markdown("**Jobs**")
+    if form.jobs:
+        rows = [
+            {"Title": j.title or "", "Company": j.company or "", "Start": j.start, "End": j.end}
+            for j in form.jobs
+        ]
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.markdown("_None found_")
+    if form.projects:
+        st.markdown("**Projects**\n" + bullets([f"{p.name}: {p.summary}" for p in form.projects]))
+    st.markdown("**Education**\n" + bullets(form.education))
+
+
+def show_job_form(form: JobForm) -> None:
+    years = form.years_needed if form.years_needed is not None else "not stated"
+    st.markdown(f"**{form.title or 'Untitled role'}** at {form.company or 'company not named'}")
+    st.markdown(f"**Years needed:** {years}")
+    st.markdown("**Must have:** " + (", ".join(form.must_have) or "_none listed_"))
+    st.markdown("**Nice to have:** " + (", ".join(form.nice_to_have) or "_none listed_"))
+    st.markdown("**Duties**\n" + bullets(form.duties))
+
+
+def show_file(f: KeptFile, remove_key: str) -> bool:
+    """Show one kept file: its form, then its text. Returns True if Remove was clicked."""
+    with st.container(border=True):
+        left, right = st.columns([5, 1])
+        left.markdown(f"**{f.name}**")
+        clicked = right.button("Remove", key=remove_key)
+        if isinstance(f.form, ResumeForm):
+            show_resume_form(f.form)
+        elif isinstance(f.form, JobForm):
+            show_job_form(f.form)
+        show_text(f.name, f.text)
+    return clicked
+
+
 def show_messages() -> None:
     for kind, text in state.messages:
         (st.error if kind == "error" else st.warning)(text)
@@ -34,7 +78,8 @@ resume_box = st.file_uploader(
     "Your resume", type=list(ALLOWED_TYPES), key=f"resume_{state.resume_box}"
 )
 if resume_box:
-    error = up.offer_resume(Upload(resume_box.name, resume_box.getvalue()))
+    with st.spinner("Filling in details…"):
+        error = up.offer_resume(Upload(resume_box.name, resume_box.getvalue()))
     state.messages = [("error", error)] if error else []
     state.resume_box += 1
     st.rerun()
@@ -45,7 +90,8 @@ jobs_box = st.file_uploader(
     "Job posts", type=list(ALLOWED_TYPES), accept_multiple_files=True, key=f"jobs_{state.jobs_box}"
 )
 if jobs_box:
-    result = up.offer_jobs([Upload(f.name, f.getvalue()) for f in jobs_box])
+    with st.spinner("Filling in details…"):
+        result = up.offer_jobs([Upload(f.name, f.getvalue()) for f in jobs_box])
     if result.blocked:
         st.error(result.blocked)  # files stay in the box so the user can remove some
     else:
@@ -58,6 +104,20 @@ if jobs_box:
 show_messages()
 
 # ---------- Questions ----------
+
+for u in list(up.unsure):
+    st.warning(
+        f"**{u.file.name}**: {u.question}\n\n"
+        "The word check and GPT don't agree on what this file is. "
+        f"GPT says: _{u.file.form.type_reason}_"
+    )
+    yes, no, _ = st.columns([1, 1, 3])
+    if yes.button("Yes", key=f"yes_{u.file.id}", type="primary"):
+        up.confirm_unsure(u.file.id)
+        st.rerun()
+    if no.button("No, remove it", key=f"no_{u.file.id}"):
+        up.reject_unsure(u.file.id)
+        st.rerun()
 
 if up.pending_resume:
     st.warning(
@@ -76,10 +136,7 @@ if up.pending_resume:
 
 if up.resume:
     st.subheader("Resume")
-    left, right = st.columns([5, 1])
-    with left:
-        show_text(up.resume.name, up.resume.text)
-    if right.button("Remove", key="remove_resume"):
+    if show_file(up.resume, "remove_resume"):
         up.remove_resume()
         state.messages = []
         st.rerun()
@@ -87,10 +144,7 @@ if up.resume:
 if up.jobs:
     st.subheader(f"Job posts ({len(up.jobs)} of {MAX_JOB_POSTS})")
     for job in up.jobs:
-        left, right = st.columns([5, 1])
-        with left:
-            show_text(job.name, job.text)
-        if right.button("Remove", key=f"remove_{job.id}"):
+        if show_file(job, f"remove_{job.id}"):
             up.remove_job(job.id)
             state.messages = []
             st.rerun()

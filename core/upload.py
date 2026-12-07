@@ -1,13 +1,18 @@
 """Upload rules: which files the app takes, and what it keeps for the session.
 
 No Streamlit here. The screen hands files in and shows the messages that come back.
+Each kept file is checked twice for its type (word check, then GPT) and gets a filled form.
 """
 
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Literal
 
-from core.doc_type import word_check
+from core import forms
+from core.doc_type import Box, decide, word_check, word_says_wrong_box
+from core.forms import FormError
+from core.models import JobForm, ResumeForm
 from core.read import read_file
 
 ALLOWED_TYPES = ("pdf", "txt")
@@ -57,60 +62,119 @@ class Upload:
         return file_id(self.data)
 
 
+QUESTION: dict[Box, str] = {"resume": "Is this your resume?", "jobs": "Is this a job post?"}
+
+
+def wrong_box_message(box: Box, name: str) -> str:
+    if box == "resume":
+        return (
+            f"{name} looks like a job post, not a resume, so it was removed. "
+            "Put job posts in the job posts box."
+        )
+    return (
+        f"{name} looks like a resume, not a job post, so it was removed. "
+        "Put your resume in the resume box."
+    )
+
+
+def neither_message(name: str) -> str:
+    return f"{name}: this doesn't look like a resume or a job post, so it was removed."
+
+
 @dataclass(frozen=True)
 class KeptFile:
-    """A file the app has read and kept."""
+    """A file the app has read, checked and kept, with its filled form."""
 
     name: str
     id: str
     text: str
+    form: ResumeForm | JobForm | None = None
 
 
-def _read(upload: Upload) -> KeptFile | str:
-    """Check and read one file. Returns the kept file, or an error message."""
-    error = check_file(upload.name, len(upload.data))
-    if error:
-        return error
-    result = read_file(upload.name, upload.data)
-    if not result.ok:
-        return f"{upload.name}: {result.error}"
-    return KeptFile(upload.name, upload.id, result.text)
+@dataclass(frozen=True)
+class Unsure:
+    """A file where the word check and GPT disagree. The screen asks QUESTION[box]."""
+
+    box: Box
+    file: KeptFile
+
+    @property
+    def question(self) -> str:
+        return QUESTION[self.box]
 
 
 @dataclass(frozen=True)
 class JobResult:
     blocked: str | None = None  # set → nothing in the batch was read or kept
-    errors: list[str] = field(default_factory=list)  # files that couldn't be read
-    skipped: list[str] = field(default_factory=list)  # copies and resumes, left out
+    errors: list[str] = field(default_factory=list)  # files that couldn't be read or filled
+    skipped: list[str] = field(default_factory=list)  # copies and wrong-box files, left out
+
+
+Step = tuple[Literal["error", "removed", "keep", "ask"], Any]
 
 
 @dataclass
 class Uploads:
-    """Everything uploaded this session: one resume and up to 5 job posts."""
+    """Everything uploaded this session: one resume and up to 5 job posts.
+
+    `filler` fills the forms: core.forms by default, a fake in tests.
+    """
 
     resume: KeptFile | None = None
     pending_resume: KeptFile | None = None  # waiting on "Replace your current resume?"
     jobs: list[KeptFile] = field(default_factory=list)
+    unsure: list[Unsure] = field(default_factory=list)  # waiting on QUESTION[box]
+    filler: Any = forms
+
+    def _all_ids(self) -> dict[str, str]:
+        """id → what to call it in a "same file as" message."""
+        ids = {j.id: j.name for j in self.jobs}
+        ids |= {u.file.id: u.file.name for u in self.unsure}
+        for f in (self.resume, self.pending_resume):
+            if f:
+                ids[f.id] = "your resume"
+        return ids
+
+    def _process(self, box: Box, upload: Upload) -> Step:
+        """Read, word check, fill the form with GPT, then decide what to do with the file."""
+        error = check_file(upload.name, len(upload.data))
+        if error:
+            return "error", error
+        result = read_file(upload.name, upload.data)
+        if not result.ok:
+            return "error", f"{upload.name}: {result.error}"
+        word = word_check(result.text).verdict
+        if word_says_wrong_box(box, word):
+            return "removed", wrong_box_message(box, upload.name)  # no GPT call needed
+        fill = self.filler.fill_resume if box == "resume" else self.filler.fill_job
+        try:
+            form = fill(result.text)
+        except FormError as e:
+            return "error", f"{upload.name}: {e}"
+        kept = KeptFile(upload.name, upload.id, result.text, form)
+        outcome = decide(box, word, form.document_type)
+        if outcome == "wrong_box":
+            return "removed", wrong_box_message(box, upload.name)
+        if outcome == "neither":
+            return "removed", neither_message(upload.name)
+        return outcome, kept
 
     # ---------- Resume box ----------
 
     def offer_resume(self, upload: Upload) -> str | None:
-        """Take a file from the resume box. Returns an error message, or None."""
-        uid = upload.id
-        if any(f and f.id == uid for f in (self.resume, self.pending_resume)):
+        """Take a file from the resume box. Returns a message for the user, or None."""
+        same = self._all_ids().get(upload.id)
+        if same == "your resume":
             return None  # already have it
-        for job in self.jobs:
-            if job.id == uid:
-                return f"{upload.name} is already one of your job posts."
-        kept = _read(upload)
-        if isinstance(kept, str):
-            return kept
-        if word_check(kept.text).verdict == "job_post":
-            return (
-                f"{upload.name} looks like a job post, not a resume, so it was removed. "
-                "Put job posts in the job posts box."
-            )
-        self._take_resume(kept)
+        if same:
+            return f"{upload.name} is the same file as {same}."
+        kind, value = self._process("resume", upload)
+        if kind in ("error", "removed"):
+            return value
+        if kind == "ask":
+            self.unsure.append(Unsure("resume", value))
+        else:
+            self._take_resume(value)
         return None
 
     def _take_resume(self, kept: KeptFile) -> None:
@@ -131,35 +195,54 @@ class Uploads:
 
     # ---------- Job posts box ----------
 
+    def job_slots_used(self) -> int:
+        return len(self.jobs) + sum(u.box == "jobs" for u in self.unsure)
+
     def offer_jobs(self, uploads: list[Upload]) -> JobResult:
         """Take a batch from the job posts box. Too many → the whole batch is refused unread."""
-        blocked = check_job_count(len(self.jobs), len(uploads))
+        blocked = check_job_count(self.job_slots_used(), len(uploads))
         if blocked:
             return JobResult(blocked=blocked)
 
         errors: list[str] = []
         skipped: list[str] = []
         for upload in uploads:
-            uid = upload.id
-            same_job = next((j.name for j in self.jobs if j.id == uid), None)
-            if self.resume and uid == self.resume.id:
-                skipped.append(f"{upload.name} is the same file as your resume, so it was removed.")
+            same = self._all_ids().get(upload.id)
+            if same:
+                skipped.append(f"{upload.name} is the same file as {same}, so it was removed.")
                 continue
-            if same_job:
-                skipped.append(f"{upload.name} is the same file as {same_job}, so it was removed.")
-                continue
-            kept = _read(upload)
-            if isinstance(kept, str):
-                errors.append(kept)
-                continue
-            if word_check(kept.text).verdict == "resume":
-                skipped.append(
-                    f"{upload.name} looks like a resume, not a job post, so it was removed. "
-                    "Put your resume in the resume box."
-                )
-                continue
-            self.jobs.append(kept)
+            kind, value = self._process("jobs", upload)
+            if kind == "error":
+                errors.append(value)
+            elif kind == "removed":
+                skipped.append(value)
+            elif kind == "ask":
+                self.unsure.append(Unsure("jobs", value))
+            else:
+                self.jobs.append(value)
         return JobResult(errors=errors, skipped=skipped)
 
     def remove_job(self, job_id: str) -> None:
         self.jobs = [j for j in self.jobs if j.id != job_id]
+
+    # ---------- Questions for unsure files ----------
+
+    def _pop_unsure(self, file_id: str) -> Unsure | None:
+        found = next((u for u in self.unsure if u.file.id == file_id), None)
+        if found:
+            self.unsure.remove(found)
+        return found
+
+    def confirm_unsure(self, file_id: str) -> None:
+        """Yes: keep it in the box it was put in."""
+        found = self._pop_unsure(file_id)
+        if not found:
+            return
+        if found.box == "resume":
+            self._take_resume(found.file)
+        else:
+            self.jobs.append(found.file)  # its slot was already counted
+
+    def reject_unsure(self, file_id: str) -> None:
+        """No: remove it."""
+        self._pop_unsure(file_id)

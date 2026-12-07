@@ -1,4 +1,6 @@
-from core.doc_type import word_check
+import pytest
+
+from core.doc_type import decide, word_check, word_says_wrong_box
 
 RESUME = """Jane Doe
 Bengaluru | jane.doe@example.com | +91 98765 43210 | linkedin.com/in/janedoe
@@ -76,3 +78,36 @@ def test_contact_lower_down_does_not_count_as_near_the_top():
     filler = "\n".join(f"line {i}" for i in range(20))
     clues = word_check(filler + "\nEmail us at hr@example.com")
     assert "email near the top" not in clues.resume
+
+
+# ---------- Word check + GPT together ----------
+
+
+@pytest.mark.parametrize(
+    "box,word,gpt,outcome",
+    [
+        # resume box
+        ("resume", "resume", "resume", "keep"),
+        ("resume", "resume", "job_post", "ask"),
+        ("resume", "resume", "other", "ask"),
+        ("resume", "unclear", "resume", "keep"),
+        ("resume", "unclear", "job_post", "wrong_box"),
+        ("resume", "unclear", "other", "neither"),
+        # job posts box (the mirror)
+        ("jobs", "job_post", "job_post", "keep"),
+        ("jobs", "job_post", "resume", "ask"),
+        ("jobs", "job_post", "other", "ask"),
+        ("jobs", "unclear", "job_post", "keep"),
+        ("jobs", "unclear", "resume", "wrong_box"),
+        ("jobs", "unclear", "other", "neither"),
+    ],
+)
+def test_decide(box, word, gpt, outcome):
+    assert decide(box, word, gpt) == outcome
+
+
+def test_word_check_alone_removes_wrong_box():
+    assert word_says_wrong_box("resume", "job_post")
+    assert word_says_wrong_box("jobs", "resume")
+    assert not word_says_wrong_box("resume", "unclear")
+    assert not word_says_wrong_box("jobs", "job_post")

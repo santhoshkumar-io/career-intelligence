@@ -89,3 +89,33 @@ def _has_heading(lines: list[str], word: str) -> bool:
         if len(clean.split()) <= 4 and re.search(rf"\b{word}\b", clean):
             return True
     return False
+
+
+# ---------- Word check + GPT together ----------
+
+Box = Literal["resume", "jobs"]
+Outcome = Literal["keep", "wrong_box", "ask", "neither"]
+WANTED: dict[Box, str] = {"resume": "resume", "jobs": "job_post"}
+
+
+def word_says_wrong_box(box: Box, word: Verdict) -> bool:
+    """The word check alone is enough to remove the file (V1 rule). GPT isn't called."""
+    other = "job_post" if box == "resume" else "resume"
+    return word == other
+
+
+def decide(box: Box, word: Verdict, gpt: str) -> Outcome:
+    """Combine the word check and GPT's document_type, for a file that passed the word check.
+
+    See "Telling a resume from a job post" in docs/product-plan.md.
+    """
+    wanted = WANTED[box]
+    if word == "unclear":
+        if gpt == wanted:
+            return "keep"
+        if gpt == "other":
+            return "neither"
+        return "wrong_box"
+    if word == wanted:
+        return "keep" if gpt == wanted else "ask"  # the two checks disagree
+    return "wrong_box"  # word check says the other type: removed before GPT, kept for safety

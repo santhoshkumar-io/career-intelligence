@@ -5,16 +5,28 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from core.upload import Uploads
+from tests.fakes import FakeFiller
 from tests.pdf_maker import make_pdf, make_scanned_pdf
 from tests.test_doc_type import JOB_POST, RESUME
 
 APP = str(Path(__file__).parent.parent / "app.py")
 TXT = "text/plain"
 
+# Text the fake GPT reads as a recipe, and a resume the word check can't place.
+RECIPE = "Banana bread\nIngredients\n3 bananas, 2 cups flour\nMethod\nBake for 60 minutes."
+PLAIN_RESUME = "Worked at Acme on data pipelines, 2019 - 2022. Then at Beta, 2022 - present."
+
+
+def start(filler: FakeFiller | None = None) -> AppTest:
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["uploads"] = Uploads(filler=filler or FakeFiller())
+    return at.run()
+
 
 @pytest.fixture
 def at() -> AppTest:
-    return AppTest.from_file(APP, default_timeout=30).run()
+    return start()
 
 
 def resume_box(at: AppTest):
@@ -82,3 +94,48 @@ def test_second_resume_asks_to_replace(at):
     assert "Replace your current resume?" in shown(at)
     next(b for b in at.button if b.label == "Yes, replace").click().run()
     assert "cv2.txt:" in shown(at) and "cv1.txt:" not in shown(at)
+
+
+# ---------- V2: forms and the GPT type check ----------
+
+
+def test_resume_form_is_shown(at):
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    text = "\n".join(m.value for m in at.markdown)
+    assert "**Skills:** SQL, Python" in text
+    assert at.dataframe  # the jobs table
+
+
+def test_job_form_is_shown(at):
+    jobs_box(at).set_value([jd(1)]).run()
+    text = "\n".join(m.value for m in at.markdown)
+    assert "**Must have:** Python, SQL" in text and "**Years needed:** 3" in text
+
+
+def test_recipe_as_resume_is_removed():
+    at = start(FakeFiller(says={"Banana bread": "other"}))
+    resume_box(at).upload("recipe.txt", RECIPE.encode(), TXT).run()
+    assert "recipe.txt: this doesn't look like a resume or a job post" in shown(at)
+    assert not at.subheader
+
+
+def test_resume_without_headings_is_kept_when_gpt_says_resume(at):
+    resume_box(at).upload("plain.txt", PLAIN_RESUME.encode(), TXT).run()
+    assert "Resume" in [h.value for h in at.subheader]
+
+
+def test_disagreement_asks_is_this_your_resume():
+    at = start(FakeFiller(says={"Jane Doe": "job_post"}))  # words say resume, GPT says job post
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    assert "Is this your resume?" in shown(at)
+    assert "Resume" not in [h.value for h in at.subheader]
+    next(b for b in at.button if b.label == "Yes").click().run()
+    assert "Resume" in [h.value for h in at.subheader]
+
+
+def test_disagreement_no_removes_the_file():
+    at = start(FakeFiller(says={"Jane Doe": "other"}))
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    next(b for b in at.button if b.label == "No, remove it").click().run()
+    assert "Is this your resume?" not in shown(at)
+    assert not at.subheader
