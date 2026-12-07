@@ -1,0 +1,7 @@
+# Needed to run the app (also what the Docker image installs).
+streamlit==1.68.0
+openai==3.65.0
+pydantic==2.14.4
+pypdf==7.3.0
+python-dotenv==1.2.4
+PyYAML==6.0.4
