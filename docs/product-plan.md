@@ -14,7 +14,7 @@ The app turns those posts into one plan: where to apply first, what to learn fir
 
 This is a screening task. **Shipped = V6 is done.** The reviewer can run it with one command, and the README answers the task's questions: approach and decisions, and engineering standards followed and skipped.
 
-V7 only happens if there is time left.
+**Build order: V1 → V5, then V7, then V6** (decision 0006). V7 comes before the hand-in so the README describes the finished app. V6 is still the shipped point: if V7 can't meet its exit check, it is dropped and V6 goes ahead without it.
 
 ## Shape of the app
 
@@ -24,7 +24,7 @@ V7 only happens if there is time left.
 
 ## Not building (and until when)
 
-- **Vector search:** not until V7, and only if time is left. See decision 0001.
+- **Vector search:** not until V7, which is built before V6 (decision 0006). See decision 0001.
 - **More than 1 resume, or more than 5 job posts:** not in this task.
 - **Login, accounts, saving between visits:** not in this task.
 - **Kubernetes and the ELK logging tools:** not in this task. Mention them as a "next step" in the README.
@@ -178,7 +178,7 @@ This is the "shipped" point.
 
 ### Steps
 1. README: what it does, how to run it (Docker and local), a screenshot.
-2. README section "Approach and decisions": main model, embedding model and vector database (considered, final choice = none, why, when to add one), framework (plain Python), prompt and context handling, guardrails, quality, observability.
+2. README section "Approach and decisions": main model, embedding model and vector database (considered, and the V7 choice: the small embedding model and Chroma in memory, for open questions only; why, and its limits, from decisions 0001 and 0006), framework (plain Python), prompt and context handling, guardrails, quality, observability.
 3. README section "Engineering standards": followed, and skipped with reasons.
 4. Sample files in `samples/` (a made-up resume, 3 job posts) so the reviewer can try it straight away.
 5. A short demo video (2–3 minutes).
@@ -191,26 +191,26 @@ This is the "shipped" point.
 
 ---
 
-## V7 — Vector search for proof lines (only if time is left)
+## V7 — Vector search for proof lines (built before V6, decision 0006)
 
 ### Outcome
 Open questions ("Tell me about my cloud work") search the resume pieces to find the best proof lines.
 
 ### Why now
-Last, and optional. The app works without it (decision 0001).
+Built before the hand-in, so the README describes the finished app (decision 0006). Still optional: the app works without it (decision 0001).
 
 ### Steps
 1. Cut the resume into pieces by meaning (one per job, project and skills block), each with a label.
-2. Turn the pieces into numbers with OpenAI's small embedding model, and store them in Chroma on disk.
-3. Change only `core/facts.py`: for open questions, return the top 3 pieces plus the forms.
+2. Turn the pieces into numbers with OpenAI's small embedding model, and store them in Chroma, in memory for the session only (decision 0006).
+3. Change only `core/facts.py`, plus the one call in `core/chat.py` that passes it the question: for open questions, return the top 3 pieces plus the forms.
 4. Add 5 open questions to the test set, and check the right piece is in the top 3.
-5. Update the README decisions: what changed and why. Update decision 0001.
+5. Update decision 0001. The README decisions are written in V6, which now comes after V7.
 
 ### Exit check
-- In the question flow, no file other than `core/facts.py` (and the new search code) changed.
+- In the question flow, no file other than `core/facts.py`, the new search code, and the one call in `core/chat.py` that passes the question changed.
 - For the 5 open questions, the right piece is in the top 3 at least 4 times out of 5.
 - All earlier tests still pass.
-- The README no longer says "no vector search".
+- Decision 0001 says what changed and why. (The README line, "no longer says 'no vector search'", moves to V6, which writes the README after V7.)
 
 ---
 

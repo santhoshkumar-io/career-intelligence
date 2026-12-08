@@ -1,7 +1,9 @@
-"""Pick the facts a chat question needs, from saved data only.
+"""Pick the facts a chat question needs, from saved data.
 
-No search and no GPT: this only picks from the saved forms, match results and score cards.
-This is the one place vector search would change later (V7, decision 0001).
+No GPT: this picks from the saved forms, match results and score cards. The one search is
+for experience and interview-prep questions (V7, decision 0001): instead of the whole resume
+text, GPT gets the TOP pieces of the resume closest to the question (core/search.py). If the
+search can't run, the whole resume text is used, as before V7.
 
 Jobs are numbered in upload order: #1 is the first job post kept. The number never changes
 when scores change, so "Job #2" means the same job all through the chat.
@@ -12,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from core import search
 from core.forms import FACTS_END, FACTS_START, wrap
 from core.models import JobForm, QuestionType, ResumeForm
 from core.score import MUST_POINTS, NICE_POINTS, YEARS_POINTS, experience
@@ -41,7 +44,8 @@ class Facts:
     message: str | None = None
     text: str = ""  # the facts for GPT, already in their data markers
     has_resume: bool = False
-    resume_text: str = ""  # what proof lines are checked against (V5), never sent as-is
+    resume_text: str = ""  # what proof lines are checked against (V5), always the whole text
+    pieces: list[str] = field(default_factory=list)  # labels of the resume pieces sent (V7)
     # Built by code, shown as they are:
     missing: list[str] = field(default_factory=list)
     partly: list[str] = field(default_factory=list)
@@ -168,10 +172,44 @@ def _table_part(table: list[dict[str, Any]]) -> str:
 # ---------- find_facts ----------
 
 
+def _query(question: str, job: KeptFile | None) -> str:
+    """What to search with. For interview prep, the job's title and must-haves are added:
+    "How do I prepare for Job #1?" alone says little about which resume pieces matter."""
+    form = job.form if job else None
+    if not isinstance(form, JobForm):
+        return question
+    return f"{question}\nJob: {job_title(job)}\nSkills: {', '.join(form.must_have)}"
+
+
+def _resume_text(resume: KeptFile, query: str | None, facts: Facts) -> tuple[str, str]:
+    """(a line for the facts, the resume text block): the closest pieces if the search runs,
+    otherwise the whole text."""
+    if query:
+        try:
+            found = search.top_pieces(resume.id, resume.text, query)
+        except search.SearchError:
+            found = []  # e.g. OpenAI unreachable: send the whole text, as before V7
+        if found:
+            facts.pieces = [p.label for p in found]
+            note = (
+                f"RESUME TEXT: the {len(found)} parts of the resume that best match the "
+                "question are below, between the document markers. Quote proof lines from "
+                "them. The resume form above covers the whole resume, so if the form or these "
+                "parts show what the question asks about, the resume shows it."
+            )
+            return note, wrap("\n\n".join(f"[{p.label}]\n{p.text}" for p in found))
+    return "", wrap(resume.text)
+
+
 def find_facts(
-    question_type: QuestionType, number: int | None, uploads: Uploads, today: date
+    question_type: QuestionType,
+    number: int | None,
+    uploads: Uploads,
+    today: date,
+    question: str | None = None,
 ) -> Facts:
-    """The saved data a question needs, or a fixed message if something is missing."""
+    """The saved data a question needs, or a fixed message if something is missing.
+    `question` is what the resume search uses (V7); without it the whole resume text is sent."""
     facts = Facts(
         question_type=question_type,
         has_resume=uploads.resume is not None,
@@ -219,8 +257,15 @@ def find_facts(
                     facts.missing = list(row.card.missing)
                     facts.partly = list(row.card.partly)
 
-    text = wrap("\n\n".join(parts), FACTS_START, FACTS_END)
+    resume_block = ""
     if resume and question_type in ("experience", "interview_prep"):
-        text += "\n\n" + wrap(resume.text)  # proof lines must quote this
+        prep_job = jobs[number - 1] if question_type == "interview_prep" and number else None
+        query = _query(question, prep_job) if question else None
+        note, resume_block = _resume_text(resume, query, facts)  # proof lines must quote this
+        if note:
+            parts.append(note)
+    text = wrap("\n\n".join(parts), FACTS_START, FACTS_END)
+    if resume_block:
+        text += "\n\n" + resume_block
     facts.text = text
     return facts

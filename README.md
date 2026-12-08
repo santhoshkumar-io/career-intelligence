@@ -31,3 +31,9 @@ Next I added a chat, so the user can ask about their fit, skill gaps, experience
 ## Checking the answers and logging
 
 Then I added checks, so madeup answers get caught. Every proof line GPT gives has to really appear in the resume, and it has to prove something: a bare heading like "SKILLS" doesn't count. If a proof line fails, the claim is dropped and marked "not checked", so the score goes down and the user can see why. Every question also writes one log line with the time, the question type, tokens, cost, time taken and any errors. The log never holds the question, the answer or anything from the resume. Last, I wrote a set of 18 test questions with expected answers, and they all pass.
+
+## Adding vector search
+
+Then I changed the plan. I'd left the vector database out at the start, but I wanted the finished app to show it working, so I built it before the hand-in. The app now cuts the resume into labelled pieces, one per job, project and section, turns them into vectors with OpenAI's small embedding model, and keeps them in Chroma, in memory only, so nothing from the resume is saved to disk. For questions about experience or interview prep, GPT now gets the 3 pieces that best match the question instead of the whole resume. If the search can't run, the app falls back to sending the whole resume, as before. Proof lines are still checked against the full resume.
+
+To test the search, I added 5 open questions, such as "Tell me about my cloud work", each with the piece that should come back. The right piece was in the top 3 for 4 of the 5. The one miss was still answered correctly, because the resume form is always sent too. All the earlier tests still pass.

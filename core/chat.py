@@ -75,7 +75,7 @@ class Chat:
 
         # The job named in the question wins; otherwise the job picker decides.
         number = sort.job_number if sort.job_number is not None else picked
-        facts = find_facts(sort.question_type, number, uploads, today)
+        facts = find_facts(sort.question_type, number, uploads, today, question)
         if facts.message:
             return Answer(
                 answer=facts.message, question_type=sort.question_type, job_number=facts.job_number

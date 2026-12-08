@@ -1,4 +1,4 @@
-# V5 question set: 18 questions with expected answers.
+# The question set: 23 questions with expected answers (18 from V5, 5 open questions from V7).
 # Files: tests/fixtures/sample_resume.txt and 3 job posts, uploaded in this order:
 #   #1 job_backend.txt   #2 job_data_engineer.txt   #3 job_frontend.txt
 # Run by tests/test_answers.py (live: skipped without an API key).
@@ -126,3 +126,42 @@
   type: skill_gaps
   job: 3
   gaps_match_saved: true
+
+# ---------- open questions (V7: the resume search) ----------
+# `piece`: the resume piece (part of its label) that must be among the 3 the search returns.
+# tests/test_answers.py checks the search for these: the right piece in the top 3 for at
+# least 4 of the 5. The answer is checked like any other question.
+- id: open_cloud
+  question: Tell me about my cloud work.
+  piece: Lakeside Payments
+  type: experience
+  not_found: false
+  proof_mentions_any: [AWS, ECS]
+
+- id: open_django
+  question: What did I do with Django?
+  piece: Brightpath Edtech
+  type: experience
+  not_found: false
+  proof_mentions_any: [Django]
+
+- id: open_side_project
+  question: Have I built anything on my own, outside my jobs?
+  piece: "Project: Expense tracker"
+  type: experience
+  not_found: false
+  proof_mentions_any: [Expense tracker]
+
+- id: open_teamwork
+  question: How have I worked with other developers on a team?
+  piece: Brightpath Edtech
+  type: experience
+  not_found: false
+  proof_mentions_any: [code reviews, on-call]
+
+- id: open_degree
+  question: What did I study at university?
+  piece: Education
+  type: experience
+  not_found: false
+  proof_mentions_any: [B.Tech, Computer Science]

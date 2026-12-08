@@ -1,4 +1,4 @@
-"""V5: run the question set in tests/questions.yaml against real GPT.
+"""V5 + V7: run the question set in tests/questions.yaml against real GPT.
 
 Skipped, with the reason shown, when there's no API key. One test per question, so every
 failure is listed by its id.
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from core import config
+from core import config, search
 from core.answer import NOT_FOUND
 from core.chat import OFF_TOPIC, Chat
 from core.facts import build_table
@@ -28,9 +28,25 @@ pytestmark = [
 ]
 
 
-def test_the_set_has_15_to_20_questions():
-    assert 15 <= len(QUESTIONS) <= 20
+OPEN = [q for q in QUESTIONS if "piece" in q]  # V7: the open questions
+
+
+def test_the_set_has_18_questions_plus_5_open_ones():
+    assert len(QUESTIONS) - len(OPEN) == 18  # V5: 15 to 20
+    assert len(OPEN) == 5  # V7
     assert len({q["id"] for q in QUESTIONS}) == len(QUESTIONS)
+
+
+def test_the_right_piece_is_in_the_top_3_for_at_least_4_of_5_open_questions(up):  # noqa: F811
+    """V7 exit check. Real embeddings, the same search the chat uses."""
+    hits = 0
+    for q in OPEN:
+        top = [p.label for p in search.top_pieces(up.resume.id, up.resume.text, q["question"])]
+        hit = any(q["piece"] in label for label in top)
+        hits += hit
+        print(f"\n[{q['id']}] {'HIT ' if hit else 'MISS'} want {q['piece']!r} | top 3: {top}")
+    print(f"\n{hits} of {len(OPEN)} open questions have the right piece in the top 3")
+    assert hits >= 4
 
 
 def ask(q: dict, up: Uploads) -> Answer:
