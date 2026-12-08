@@ -28,29 +28,36 @@ class FormError(Exception):
 
 
 def fill_resume(text: str, client: Any = None) -> ResumeForm:
-    return _fill("fill_resume", text, ResumeForm, client)
+    return ask("fill_resume", wrap(text), ResumeForm, client)
 
 
 def fill_job(text: str, client: Any = None) -> JobForm:
-    return _fill("fill_job", text, JobForm, client)
+    return ask("fill_job", wrap(text), JobForm, client)
 
 
-def wrap(text: str) -> str:
-    """Put the file text between the markers. Copies of the markers inside it are removed,
-    so a file can't end the data block early and slip in instructions."""
-    for marker in (START, END):
+# Every marker any prompt uses. All are removed from uploaded text before wrapping.
+MARKERS: list[str] = [START, END, "<<<JOB_SKILLS_START>>>", "<<<JOB_SKILLS_END>>>"]
+
+
+def wrap(text: str, start: str = START, end: str = END) -> str:
+    """Put uploaded text between markers. Copies of any marker inside it are removed,
+    so a file can't end its data block early and slip in instructions."""
+    for marker in MARKERS:
         text = text.replace(marker, "")
-    return f"{START}\n{text}\n{END}"
+    return f"{start}\n{text}\n{end}"
 
 
-def _fill(prompt_name: str, text: str, form: type[Form], client: Any) -> Form:
+def ask(
+    prompt_name: str, data: str, form: type[Form], client: Any = None, bad_shape: str = BAD_SHAPE
+) -> Form:
+    """One GPT call with structured output, checked by Pydantic. `data` is already wrapped.
+    A bad reply is tried once more, then raises FormError(bad_shape)."""
     if client is None:
         if not config.api_key():
             raise FormError(NO_KEY)
         client = openai.OpenAI(api_key=config.api_key())
 
     instructions = load(prompt_name)
-    data = wrap(text)
     for _ in range(TRIES):
         try:
             reply = client.responses.parse(
@@ -79,4 +86,4 @@ def _fill(prompt_name: str, text: str, form: type[Form], client: Any) -> Form:
         if isinstance(parsed, form):
             return parsed
         # None means a refusal or an empty reply: also a bad shape.
-    raise FormError(BAD_SHAPE)
+    raise FormError(bad_shape)

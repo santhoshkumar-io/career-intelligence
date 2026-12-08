@@ -1,7 +1,8 @@
+from datetime import date
 from unittest.mock import patch
 
 from core.upload import MAX_FILE_BYTES, Upload, Uploads, check_file, check_job_count
-from tests.fakes import FakeFiller
+from tests.fakes import FakeFiller, FakeMatcher
 from tests.test_doc_type import JOB_POST, RESUME
 
 CV1 = Upload("cv1.txt", RESUME.encode())
@@ -236,3 +237,72 @@ def test_gpt_error_is_a_message_and_nothing_is_kept():
     up = Uploads()  # real filler, but conftest blanks the key
     assert up.offer_resume(CV1) == "cv1.txt: No OpenAI API key. Add OPENAI_API_KEY to .env."
     assert up.resume is None
+
+
+# ---------- V3: saved matches ----------
+
+
+TODAY = date(2026, 12, 8)
+
+
+def ready(matcher: FakeMatcher) -> Uploads:
+    up = Uploads(filler=FakeFiller(), matcher=matcher)
+    up.offer_resume(CV1)
+    up.offer_jobs([job("a.txt", 1), job("b.txt", 2)])
+    return up
+
+
+def test_each_job_is_matched_once():
+    matcher = FakeMatcher()
+    up = ready(matcher)
+    up.run_matches()
+    up.run_matches()
+    assert matcher.calls == 2 and up.to_match() == []
+
+
+def test_new_job_post_matches_only_that_one():
+    matcher = FakeMatcher()
+    up = ready(matcher)
+    up.run_matches()
+    up.offer_jobs([job("c.txt", 3)])
+    up.run_matches()
+    assert matcher.calls == 3
+
+
+def test_replaced_resume_is_matched_again():
+    matcher = FakeMatcher()
+    up = ready(matcher)
+    up.run_matches()
+    up.offer_resume(CV2)
+    up.replace_resume()
+    assert len(up.to_match()) == 2
+    up.run_matches()
+    assert matcher.calls == 4
+    assert all(k[0] == up.resume.id for k in up.matches)  # old resume's results dropped
+
+
+def test_removed_job_drops_out_of_the_fit():
+    up = ready(FakeMatcher())
+    up.run_matches()
+    up.remove_job(up.jobs[0].id)
+    assert [r.job.name for r in up.fit(TODAY)] == ["b.txt"]
+
+
+def test_saved_results_give_the_same_score_every_time():
+    up = ready(FakeMatcher({"SQL": "partly"}))
+    up.run_matches()
+    first = [r.card for r in up.fit(TODAY)]
+    assert all([r.card for r in up.fit(TODAY)] == first for _ in range(10))
+
+
+def test_match_error_is_kept_per_job_and_retry_clears_it():
+    matcher = FakeMatcher(fail=1)
+    up = ready(matcher)
+    up.run_matches()
+    rows = up.fit(TODAY)
+    assert sum(r.error is not None for r in rows) == 1
+    failed = next(r for r in rows if r.error).job.id
+    assert up.to_match() == []  # an error isn't retried by itself
+    up.retry_match(failed)
+    up.run_matches()
+    assert all(r.card for r in up.fit(TODAY))

@@ -6,14 +6,16 @@ Each kept file is checked twice for its type (word check, then GPT) and gets a f
 
 import hashlib
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
-from core import forms
+from core import forms, match
 from core.doc_type import Box, decide, word_check, word_says_wrong_box
 from core.forms import FormError
-from core.models import JobForm, ResumeForm
+from core.models import JobForm, ResumeForm, SkillMatch
 from core.read import read_file
+from core.score import ScoreCard, score
 
 ALLOWED_TYPES = ("pdf", "txt")
 MAX_FILE_MB = 5
@@ -117,7 +119,8 @@ Step = tuple[Literal["error", "removed", "keep", "ask"], Any]
 class Uploads:
     """Everything uploaded this session: one resume and up to 5 job posts.
 
-    `filler` fills the forms: core.forms by default, a fake in tests.
+    `filler` fills the forms (core.forms) and `matcher` matches skills (core.match).
+    Tests swap in fakes for both.
     """
 
     resume: KeptFile | None = None
@@ -125,6 +128,11 @@ class Uploads:
     jobs: list[KeptFile] = field(default_factory=list)
     unsure: list[Unsure] = field(default_factory=list)  # waiting on QUESTION[box]
     filler: Any = forms
+    matcher: Any = match
+    # Saved match results, per (resume id, job id). Scores are worked out from these, so the
+    # same saved results always give the same score and re-scoring never calls GPT.
+    matches: dict[tuple[str, str], list[SkillMatch]] = field(default_factory=dict)
+    match_errors: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def _all_ids(self) -> dict[str, str]:
         """id → what to call it in a "same file as" message."""
@@ -246,3 +254,55 @@ class Uploads:
     def reject_unsure(self, file_id: str) -> None:
         """No: remove it."""
         self._pop_unsure(file_id)
+
+    # ---------- Fit: match and score (V3) ----------
+
+    def _pairs(self) -> list[tuple[str, str]]:
+        if not self.resume:
+            return []
+        return [(self.resume.id, j.id) for j in self.jobs]
+
+    def to_match(self) -> list[KeptFile]:
+        """Job posts the current resume hasn't been matched against yet (and didn't fail)."""
+        if not self.resume:
+            return []
+        done = self.matches.keys() | self.match_errors.keys()
+        return [j for j in self.jobs if (self.resume.id, j.id) not in done]
+
+    def run_matches(self) -> None:
+        """Match every job post that needs it: one GPT call each. Old results are dropped."""
+        live = set(self._pairs())
+        self.matches = {k: v for k, v in self.matches.items() if k in live}
+        self.match_errors = {k: v for k, v in self.match_errors.items() if k in live}
+        for job in self.to_match():
+            pair = (self.resume.id, job.id)
+            try:
+                self.matches[pair] = self.matcher.match_job(self.resume.text, job.form)
+            except FormError as e:
+                self.match_errors[pair] = str(e)
+
+    def retry_match(self, job_id: str) -> None:
+        if self.resume:
+            self.match_errors.pop((self.resume.id, job_id), None)
+
+    def fit(self, today: date) -> list["Fit"]:
+        """One row per job post: its score card, or why it has none. Best score first."""
+        rows = []
+        for job in self.jobs:
+            pair = (self.resume.id, job.id) if self.resume else None
+            found = self.matches.get(pair) if pair else None
+            card = None
+            if found is not None and self.resume and isinstance(job.form, JobForm):
+                jobs = self.resume.form.jobs if isinstance(self.resume.form, ResumeForm) else []
+                card = score(found, job.form.years_needed, jobs, today)
+            error = self.match_errors.get(pair) if pair else None
+            rows.append(Fit(job=job, matches=found or [], card=card, error=error))
+        return sorted(rows, key=lambda r: -(r.card.total if r.card else -1))
+
+
+@dataclass(frozen=True)
+class Fit:
+    job: KeptFile
+    matches: list[SkillMatch]
+    card: ScoreCard | None
+    error: str | None

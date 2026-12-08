@@ -227,6 +227,11 @@ Last, and optional. The app works without it (decision 0001).
 - Nice-to-have skills: 20 points × (yes + 0.5 × partly) / count (full 20 if the job lists none)
 - Years: 20 points × min(1, your years / years_needed) (full 20 if not stated)
 - Years = total months across jobs, with overlapping months counted once, ÷ 12
+- Months count both ends: Jan–Mar 2020 is 3 months. "present" is the current month.
+- A year with no month counts from mid-year: a start from July, an end up to June, so "2018 – 2019" is 12 months. In the same year, the year is filled out instead: "2018 – 2018" is Apr–Sep (6 months), "2018-09 – 2018" runs to December, and "2018 – 2018-03" starts in January.
+- A start date after the end date counts 0 months, and the card says so.
+- No must-have skills listed: the full 60, and the card says so.
+- Each part is rounded to 1 decimal, and the total is the sum of the rounded parts, so the breakdown always adds up to the total shown.
 
 Why these weights: must-haves decide whether you get an interview, so they carry most of the weight. The weights live in one place, so they're easy to change and explain.
 

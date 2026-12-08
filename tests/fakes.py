@@ -67,3 +67,30 @@ class FakeClient:
         if isinstance(item, Exception):
             raise item
         return FakeReply(item)
+
+
+class FakeMatcher:
+    """Matches without GPT. Every skill gets `verdicts.get(skill, default)`.
+    `fail` makes the next N calls raise FormError, like a broken GPT reply."""
+
+    def __init__(self, verdicts: dict[str, str] | None = None, default: str = "yes", fail: int = 0):
+        self.verdicts = verdicts or {}
+        self.default = default
+        self.fail = fail
+        self.calls = 0
+
+    def match_job(self, resume_text, job_form):
+        from core.forms import FormError
+        from core.match import BAD_MATCH, job_skills
+        from core.models import SkillMatch
+
+        self.calls += 1
+        if self.fail:
+            self.fail -= 1
+            raise FormError(BAD_MATCH)
+        out = []
+        for skill, kind in job_skills(job_form):
+            verdict = self.verdicts.get(skill, self.default)
+            proof = f"proof for {skill}" if verdict != "no" else None
+            out.append(SkillMatch(skill=skill, kind=kind, verdict=verdict, proof=proof))
+        return out

@@ -21,6 +21,9 @@ If it is not a job post, still fill the other fields with whatever fits, or leav
 - `nice_to_have`: skills the post calls a plus, preferred, or bonus.
   A skill goes in only one of the two lists. If the post does not say, put it in `must_have`.
   Write each skill short, e.g. "Python", "SQL", "AWS", not a whole sentence.
+  Only list concrete skills, tools, languages or methods that are named in the post. A line
+  about experience ("5+ years building web apps") is not a skill: it goes in `years_needed`
+  only. Do not turn it into a skill such as "Web app development".
 - `years_needed`: the minimum years of experience the post asks for, as a whole number.
   "3-5 years" → 3. "5+ years" → 5. null if not stated. Do not guess from the job title.
 - `duties`: what the person will do, one item per duty, short.

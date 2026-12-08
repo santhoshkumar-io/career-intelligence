@@ -1,0 +1,27 @@
+Ravi Kumar
+Hyderabad | ravi.kumar@example.com | +91 90000 22222 | linkedin.com/in/ravikumar-example
+
+SUMMARY
+Backend developer who builds data-heavy web services in Python.
+
+EXPERIENCE
+Software Engineer, Lakeside Payments                         Apr 2022 – Present
+- Built REST APIs in Python with FastAPI, used by 40 partner banks.
+- Moved reporting jobs from cron scripts to Airflow; queries in PostgreSQL.
+- Wrote unit tests with pytest and set up GitHub Actions for CI.
+- Packaged services with Docker and deployed them to AWS ECS.
+
+Junior Developer, Brightpath Edtech                          Jul 2020 – Mar 2022
+- Maintained a Django web app and its MySQL database.
+- Wrote small data scripts in Python and pandas for the sales team.
+- Took part in code reviews and on-call rotation.
+
+PROJECTS
+Expense tracker – React front end with a Flask API, hosted on Heroku.
+
+SKILLS
+Python, FastAPI, Django, Flask, PostgreSQL, MySQL, pandas, Airflow, Docker, AWS (ECS, S3),
+pytest, GitHub Actions, Git, React (basic)
+
+EDUCATION
+B.Tech Computer Science, JNTU Hyderabad, 2016 – 2020

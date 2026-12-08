@@ -66,3 +66,34 @@ class JobForm(BaseModel):
         description="Minimum years of experience asked for, or null if not stated"
     )
     duties: list[str] = Field(description="What the person will do, one item per duty")
+
+
+# ---------- V3: matching ----------
+
+Verdict = Literal["yes", "partly", "no"]
+SkillKind = Literal["must", "nice"]
+
+
+class SkillVerdict(BaseModel):
+    """What GPT returns for one skill. `kind` is not asked: code takes it from the job form."""
+
+    skill: str = Field(description="The skill exactly as given in the list to check")
+    verdict: Verdict = Field(
+        description="yes: clearly shown; partly: related or weaker; no: not in the resume"
+    )
+    proof: str | None = Field(
+        description="A short exact quote from the resume that shows it, or null for no"
+    )
+
+
+class MatchReply(BaseModel):
+    matches: list[SkillVerdict]
+
+
+class SkillMatch(BaseModel):
+    """One job skill after the code's rules have been applied. What the score reads."""
+
+    skill: str
+    kind: SkillKind
+    verdict: Verdict
+    proof: str | None = None

@@ -19,3 +19,7 @@ Finally, I put the app in a Docker container so it runs with one command.
 ## Filling in the forms
 
 Next I connected the OpenAI API. GPT now reads each uploaded file and fills in a fixed form, and the app shows that form on screen instead of raw text. Pydantic checks every reply, so a badly shaped answer gets one retry and then a clear error rather than a crash. I then tested the cases one by one, including a recipe uploaded as a resume and a resume that tries to slip in a fake skill.
+
+## Matching and scoring
+
+Then I added matching. GPT checks each skill a job post asks for and marks it as yes, partly or no, quoting a line from the resume as proof. Plain Python works out the score from those answers, so GPT never makes up a number. Each job post gets a score out of 100, and the app shows where it comes from and which skills are missing.

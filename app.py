@@ -1,9 +1,20 @@
 """Screen code only. All logic lives in core/."""
 
+from datetime import date
+
 import streamlit as st
 
 from core.models import JobForm, ResumeForm
-from core.upload import ALLOWED_TYPES, MAX_FILE_MB, MAX_JOB_POSTS, KeptFile, Upload, Uploads
+from core.score import MUST_POINTS, NICE_POINTS, YEARS_POINTS
+from core.upload import (
+    ALLOWED_TYPES,
+    MAX_FILE_MB,
+    MAX_JOB_POSTS,
+    Fit,
+    KeptFile,
+    Upload,
+    Uploads,
+)
 
 st.set_page_config(page_title="Career Intelligence Assistant")
 st.title("Career Intelligence Assistant")
@@ -36,7 +47,7 @@ def show_resume_form(form: ResumeForm) -> None:
             {"Title": j.title or "", "Company": j.company or "", "Start": j.start, "End": j.end}
             for j in form.jobs
         ]
-        st.dataframe(rows, hide_index=True, use_container_width=True)
+        st.dataframe(rows, hide_index=True, width="stretch")
     else:
         st.markdown("_None found_")
     if form.projects:
@@ -131,6 +142,60 @@ if up.pending_resume:
     if no.button("No, keep current"):
         up.keep_current_resume()
         st.rerun()
+
+# ---------- Your fit (V3) ----------
+
+VERDICT_LABEL = {"yes": "Yes", "partly": "Partly", "no": "No"}
+
+
+def show_card(row: Fit) -> None:
+    form = row.job.form
+    title = (form.title if isinstance(form, JobForm) and form.title else None) or row.job.name
+    if isinstance(form, JobForm) and form.company:
+        title += f" at {form.company}"
+    with st.container(border=True):
+        if row.error:
+            st.error(f"**{title}**: {row.error}")
+            if st.button("Retry", key=f"retry_{row.job.id}"):
+                up.retry_match(row.job.id)
+                st.rerun()
+            return
+        card = row.card
+        if card is None:
+            return
+        st.markdown(f"### {title}")
+        st.metric("Fit score", f"{card.total:.1f} / 100")
+        needed = f"{card.years_needed} needed" if card.years_needed else "none stated"
+        st.markdown(
+            f"Must-have skills **{card.must:.1f} / {MUST_POINTS}** · "
+            f"Nice-to-have **{card.nice:.1f} / {NICE_POINTS}** · "
+            f"Years **{card.years_points:.1f} / {YEARS_POINTS}** "
+            f"(you: {card.your_years:g}, {needed})"
+        )
+        st.markdown("**Missing:** " + (", ".join(card.missing) or "nothing"))
+        if card.partly:
+            st.markdown("**Partly there:** " + ", ".join(card.partly))
+        for note in card.notes:
+            st.caption(note)
+        with st.expander("Skill by skill, with proof from your resume"):
+            for m in row.matches:
+                proof = f': "{m.proof}"' if m.proof else ""
+                kind = "must-have" if m.kind == "must" else "nice-to-have"
+                st.markdown(f"- **{VERDICT_LABEL[m.verdict]}** {m.skill} ({kind}){proof}")
+
+
+if up.resume or up.jobs:
+    st.subheader("Your fit")
+    if up.resume and up.jobs:
+        if up.to_match():
+            with st.spinner("Matching skills…"):
+                up.run_matches()
+        for row in up.fit(date.today()):
+            show_card(row)
+    elif up.resume:
+        st.info("Add a job post to see your fit.")
+    else:
+        st.info("Add your resume to see your fit.")
 
 # ---------- What the app has read ----------
 

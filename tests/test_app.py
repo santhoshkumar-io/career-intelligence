@@ -6,7 +6,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from core.upload import Uploads
-from tests.fakes import FakeFiller
+from tests.fakes import FakeFiller, FakeMatcher
 from tests.pdf_maker import make_pdf, make_scanned_pdf
 from tests.test_doc_type import JOB_POST, RESUME
 
@@ -18,9 +18,11 @@ RECIPE = "Banana bread\nIngredients\n3 bananas, 2 cups flour\nMethod\nBake for 6
 PLAIN_RESUME = "Worked at Acme on data pipelines, 2019 - 2022. Then at Beta, 2022 - present."
 
 
-def start(filler: FakeFiller | None = None) -> AppTest:
+def start(filler: FakeFiller | None = None, matcher: FakeMatcher | None = None) -> AppTest:
     at = AppTest.from_file(APP, default_timeout=30)
-    at.session_state["uploads"] = Uploads(filler=filler or FakeFiller())
+    at.session_state["uploads"] = Uploads(
+        filler=filler or FakeFiller(), matcher=matcher or FakeMatcher()
+    )
     return at.run()
 
 
@@ -139,3 +141,69 @@ def test_disagreement_no_removes_the_file():
     next(b for b in at.button if b.label == "No, remove it").click().run()
     assert "Is this your resume?" not in shown(at)
     assert not at.subheader
+
+
+# ---------- V3: score cards ----------
+
+
+def metrics(at: AppTest) -> list[str]:
+    return [m.value for m in at.metric]
+
+
+def test_only_resume_asks_for_a_job_post(at):
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    assert "Add a job post to see your fit." in [i.value for i in at.info]
+
+
+def test_only_job_posts_asks_for_a_resume(at):
+    jobs_box(at).set_value([jd(1)]).run()
+    assert "Add your resume to see your fit." in [i.value for i in at.info]
+
+
+def test_card_shows_score_and_breakdown_that_adds_up():
+    # Fake job form: must Python, SQL; nice AWS; 3 years needed. Fake resume: 2019-06 to now.
+    at = start(matcher=FakeMatcher({"SQL": "partly", "AWS": "no"}))
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1)]).run()
+    assert metrics(at) == ["65.0 / 100"]  # 45 + 0 + 20
+    text = "\n".join(m.value for m in at.markdown)
+    assert "Must-have skills **45.0 / 60**" in text  # 60 × (1 + 0.5) / 2
+    assert "Nice-to-have **0.0 / 20**" in text
+    assert "Years **20.0 / 20**" in text
+    assert "**Missing:** AWS" in text and "**Partly there:** SQL" in text
+
+
+class TwoScores(FakeMatcher):
+    """First job matched: everything no. Second: everything yes."""
+
+    def match_job(self, resume_text, job_form):
+        self.default = "no" if self.calls == 0 else "yes"
+        return super().match_job(resume_text, job_form)
+
+
+def test_best_score_first():
+    at = start(matcher=TwoScores())
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1), jd(2)]).run()
+    assert metrics(at) == ["100.0 / 100", "20.0 / 100"]
+
+
+def test_match_error_shows_retry_then_works():
+    matcher = FakeMatcher(fail=1)
+    at = start(matcher=matcher)
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1)]).run()
+    assert "Couldn't match this job. Try again." in shown(at)
+    next(b for b in at.button if b.label == "Retry").click().run()
+    assert metrics(at) == ["100.0 / 100"]
+    assert matcher.calls == 2
+
+
+def test_rerunning_the_page_does_not_match_again():
+    matcher = FakeMatcher()
+    at = start(matcher=matcher)
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1)]).run()
+    at.run()
+    at.run()
+    assert matcher.calls == 1
