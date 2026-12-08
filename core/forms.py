@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 import openai
 from pydantic import BaseModel, ValidationError
 
-from core import config
+from core import config, usage
 from core.models import JobForm, ResumeForm
 from core.prompts import load
 
@@ -75,6 +75,7 @@ def ask(
 
     instructions = load(prompt_name)
     for _ in range(TRIES):
+        usage.count_call()
         try:
             reply = client.responses.parse(
                 model=config.MODEL,
@@ -82,6 +83,7 @@ def ask(
                 input=data,
                 text_format=form,
             )
+            usage.record(reply)
         except (
             ValidationError,
             ValueError,

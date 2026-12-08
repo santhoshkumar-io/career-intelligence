@@ -1,18 +1,18 @@
 """Answer one chat question from the facts only. GPT writes the words; the lists, the table
 and every number come from code (core/facts.py, core/score.py).
 
-Checking proof lines against the resume text is V5.
+Proof lines are checked against the resume text before they are shown (V5).
 """
 
 from typing import Any
 
+from core import proof
 from core.facts import Facts
 from core.forms import CHAT_END, CHAT_START, QUESTION_END, QUESTION_START, ask, wrap
 from core.models import Answer, AnswerReply
 
 BAD_ANSWER = "Couldn't answer that. Try asking again."
 NOT_FOUND = "I don't see this in your resume."
-NOT_FOUND_NO_RESUME = "I don't see this in your files."
 
 
 def build_input(question: str, history: str, facts: Facts) -> str:
@@ -33,19 +33,34 @@ def answer(question: str, history: str, facts: Facts, client: Any = None) -> Ans
 
 
 def finish(reply: AnswerReply, facts: Facts) -> Answer:
-    """Put GPT's reply together with what the code built."""
-    if reply.not_found:
-        text = NOT_FOUND if facts.has_resume else NOT_FOUND_NO_RESUME
-        proof: list[str] = []
+    """Put GPT's reply together with what the code built.
+
+    Every proof line is checked against the resume text (core/proof.py). A line that isn't
+    there, or proves nothing, is dropped and counted in `not_checked`.
+    """
+    kept: list[str] = []
+    dropped = 0
+    # Only an experience question ("Do I know Rust?") gets the fixed reply. For interview
+    # prep or gaps, a skill they lack is expected, and GPT's advice is the answer.
+    if reply.not_found and facts.question_type == "experience":
+        text = NOT_FOUND  # experience questions always have a resume (core/facts.py)
     else:
         text = reply.answer.strip()
-        proof = [p.strip() for p in reply.proof_lines if p.strip()]
+        for line in (p.strip() for p in reply.proof_lines):
+            if not line:
+                continue
+            if proof.check(line, facts.resume_text):
+                kept.append(line)
+            else:
+                dropped += 1
     return Answer(
         answer=text,
         question_type=facts.question_type,
-        proof_lines=proof,
-        not_found=reply.not_found,
+        proof_lines=kept,
+        not_found=reply.not_found and facts.question_type == "experience",
         missing=facts.missing,
         partly=facts.partly,
         table=facts.table,
+        not_checked=dropped,
+        job_number=facts.job_number,
     )

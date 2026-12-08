@@ -8,3 +8,5 @@ __pycache__/
 tests/
 docs/
 samples/
+logs/
+local_test_files/

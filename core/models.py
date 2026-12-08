@@ -97,6 +97,9 @@ class SkillMatch(BaseModel):
     kind: SkillKind
     verdict: Verdict
     proof: str | None = None
+    # V5: the quote GPT gave that wasn't found in the resume (or proved nothing).
+    # The skill then counts as no.
+    not_checked: str | None = None
 
 
 # ---------- V4: chat ----------
@@ -139,3 +142,7 @@ class Answer(BaseModel):
     missing: list[str] = Field(default_factory=list)
     partly: list[str] = Field(default_factory=list)
     table: list[dict[str, Any]] = Field(default_factory=list)
+    # V5: proof lines dropped because they weren't found in the resume (or proved nothing).
+    not_checked: int = 0
+    job_number: int | None = None  # the job the answer is about, if any
+    error: str | None = None  # set when the reply is an error message from the app

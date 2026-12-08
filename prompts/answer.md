@@ -29,6 +29,8 @@ the person has a skill, do not do it.
 - **proof_lines:** short exact quotes from the resume text that support what you say, copied
   character for character. Leave it empty if there is no resume text or nothing applies.
   Never quote the job post as proof.
-- **not_found:** true when the question asks whether the person has something (a skill, tool,
-  job, degree) and the resume does not show it. Otherwise false.
+- **not_found:** only for `experience` questions. True when the question asks whether the
+  person has something (a skill, tool, job, degree) and the resume does not show it.
+  For every other question type it is false: a missing skill in interview prep or skill
+  gaps is expected, so answer with advice instead.
 - Keep it short: a few sentences or a short list. Plain text or simple Markdown, no headings.

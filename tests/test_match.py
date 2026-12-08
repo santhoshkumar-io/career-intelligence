@@ -78,6 +78,29 @@ def test_proof_of_a_no_is_dropped():
     assert result[2].proof is None
 
 
+def test_made_up_proof_counts_as_no_and_is_marked_not_checked():
+    result, _ = run(
+        v("Python", "yes", "ETL jobs in Python"),
+        v("Docker", "yes", "Ran Docker in production for 5 years"),  # not in the resume
+    )
+    docker = result[2]
+    assert docker.verdict == "no" and docker.proof is None
+    assert docker.not_checked == "Ran Docker in production for 5 years"
+    assert result[0].verdict == "yes" and result[0].not_checked is None
+
+
+def test_made_up_proof_lowers_the_score():
+    from datetime import date
+
+    from core.score import score
+
+    # "Acme" is in the resume but proves nothing about Docker.
+    result, _ = run(v("Python", "yes", "ETL jobs in Python"), v("Docker", "yes", "Acme"))
+    card = score(result, None, [], date(2026, 12, 8))
+    assert card.not_checked == ["Docker"] and "Docker" in card.missing
+    assert card.must == 20.0  # only Python of 3 must-haves counts
+
+
 def test_input_has_both_data_blocks():
     _, client = run(v("Python", "yes", "Python"))
     data = client.calls[0]["input"]

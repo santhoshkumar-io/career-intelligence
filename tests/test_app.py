@@ -250,7 +250,7 @@ def test_resume_only_chat_answers_and_fit_still_asks_for_a_job(at):
     assert not at.selectbox  # no jobs, no job picker
     ask(at, "Do I know SQL?")
     assert "Here is what I found." in markdown(at)
-    assert '- "proof line"' in markdown(at)
+    assert '- "Data analyst with 5+ years of experience in SQL and Python."' in markdown(at)
 
 
 def test_gaps_list_is_shown():

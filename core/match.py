@@ -5,6 +5,7 @@ the code here enforces the rules. No numbers are made here: scores are core/scor
 import re
 from typing import Any
 
+from core import proof
 from core.forms import ask, wrap
 from core.models import JobForm, MatchReply, SkillKind, SkillMatch
 
@@ -38,12 +39,16 @@ def build_input(resume_text: str, skills: list[str]) -> str:
     return wrap(listed, SKILLS_START, SKILLS_END) + "\n\n" + wrap(resume_text)
 
 
-def apply_rules(skills: list[tuple[str, SkillKind]], reply: MatchReply) -> list[SkillMatch]:
+def apply_rules(
+    skills: list[tuple[str, SkillKind]], reply: MatchReply, resume_text: str
+) -> list[SkillMatch]:
     """Every job skill gets exactly one result, whatever GPT returned.
 
     - A skill GPT left out → no. A skill GPT made up → dropped.
     - kind comes from the job form, never from GPT.
     - A yes or partly with no proof line counts as no.
+    - A yes or partly whose proof line isn't really in the resume (or proves nothing, like a
+      bare heading) counts as no, marked not_checked (V5, core/proof.py).
     """
     by_key = {}
     for v in reply.matches:
@@ -51,16 +56,16 @@ def apply_rules(skills: list[tuple[str, SkillKind]], reply: MatchReply) -> list[
     out = []
     for skill, kind in skills:
         v = by_key.get(key(skill))
-        if v is None:
+        if v is None or v.verdict == "no":
             out.append(SkillMatch(skill=skill, kind=kind, verdict="no"))
             continue
-        proof = (v.proof or "").strip() or None
-        verdict = v.verdict if proof else "no"
-        out.append(
-            SkillMatch(
-                skill=skill, kind=kind, verdict=verdict, proof=proof if verdict != "no" else None
-            )
-        )
+        quote = (v.proof or "").strip() or None
+        if quote is None:
+            out.append(SkillMatch(skill=skill, kind=kind, verdict="no"))
+        elif not proof.check(quote, resume_text, skill):
+            out.append(SkillMatch(skill=skill, kind=kind, verdict="no", not_checked=quote))
+        else:
+            out.append(SkillMatch(skill=skill, kind=kind, verdict=v.verdict, proof=quote))
     return out
 
 
@@ -71,4 +76,4 @@ def match_job(resume_text: str, job_form: JobForm, client: Any = None) -> list[S
         return []
     data = build_input(resume_text, [s for s, _ in skills])
     reply = ask("match", data, MatchReply, client, bad_shape=BAD_MATCH)
-    return apply_rules(skills, reply)
+    return apply_rules(skills, reply, resume_text)

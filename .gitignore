@@ -8,3 +8,6 @@ __pycache__/
 
 # Real resumes and job posts used to test by hand. Personal data: never commit.
 local_test_files/
+
+# The question log (V5). Local output, never commit.
+logs/

@@ -11,7 +11,7 @@ COPY app.py ./
 COPY core ./core
 COPY prompts ./prompts
 
-RUN useradd --create-home appuser
+RUN useradd --create-home appuser && mkdir -p /app/logs && chown appuser /app/logs
 USER appuser
 
 EXPOSE 8501

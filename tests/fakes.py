@@ -127,8 +127,11 @@ class FakeAnswerer:
     def __init__(self, reply=None, fail: int = 0):
         from core.models import AnswerReply
 
+        # The default proof line is in tests/test_doc_type.py RESUME, so it passes the check.
         self.reply = reply or AnswerReply(
-            answer="Here is what I found.", proof_lines=["proof line"], not_found=False
+            answer="Here is what I found.",
+            proof_lines=["Data analyst with 5+ years of experience in SQL and Python."],
+            not_found=False,
         )
         self.fail = fail
         self.calls: list = []  # (question, history, facts)

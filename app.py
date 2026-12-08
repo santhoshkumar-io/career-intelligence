@@ -175,11 +175,20 @@ def show_card(row: Fit) -> None:
         st.markdown("**Missing:** " + (", ".join(card.missing) or "nothing"))
         if card.partly:
             st.markdown("**Partly there:** " + ", ".join(card.partly))
+        if card.not_checked:
+            st.markdown(
+                "**Not checked:** "
+                + ", ".join(card.not_checked)
+                + " (the proof line wasn't found in your resume, or proves nothing on its own,"
+                " so these count as missing)"
+            )
         for note in card.notes:
             st.caption(note)
         with st.expander("Skill by skill, with proof from your resume"):
             for m in row.matches:
                 proof = f': "{m.proof}"' if m.proof else ""
+                if m.not_checked:
+                    proof = f' (not checked: "{m.not_checked}")'
                 kind = "must-have" if m.kind == "must" else "nice-to-have"
                 st.markdown(f"- **{VERDICT_LABEL[m.verdict]}** {m.skill} ({kind}){proof}")
 
@@ -209,6 +218,11 @@ def show_answer(a: Answer) -> None:
         st.dataframe(a.table, hide_index=True, width="stretch")
     if a.proof_lines:
         st.markdown("**From your resume**\n" + bullets([f'"{p}"' for p in a.proof_lines]))
+    if a.not_checked:
+        st.caption(
+            f"Not checked: {a.not_checked} proof line(s) removed, because they weren't found "
+            "in your resume or proved nothing on their own."
+        )
 
 
 chat: Chat = state.chat

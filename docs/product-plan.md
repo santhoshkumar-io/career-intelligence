@@ -232,6 +232,27 @@ Last, and optional. The app works without it (decision 0001).
   - A job that isn't there: "There's no Job #7. You have 3 job posts."
   - Something missing: "Add your resume to …" / "Add a job post to …". A gap question with several jobs and none picked: "Which job?"
 - Replacing or removing the resume clears the chat.
+- "I don't see this in your resume" replaces the answer only for experience questions. In interview prep and skill gaps, a missing skill is expected, so GPT's advice is kept.
+
+### Proof check (V5, `core/proof.py`)
+- A proof line passes only if it appears in the resume text, ignoring spacing, capitals, dash and quote styles, and a leading list mark.
+- It must also prove something. A line with fewer than 2 words, or one in all capitals (a heading such as "SKILLS"), fails, unless it names the skill it is meant to prove.
+- **Match results:** a Yes or Partly whose proof line fails counts as No. The skill is listed as "Not checked" on its score card, and the score drops.
+- **Chat answers:** a proof line that fails is removed, and the answer says how many lines were removed ("Not checked").
+
+### Question log (V5, decision 0005)
+- One JSON line per question in `logs/questions.jsonl`, plus the console.
+- Fields:
+  - time
+  - question type
+  - job number
+  - GPT calls
+  - input and output tokens
+  - cost in USD
+  - seconds
+  - proof lines dropped
+  - error
+- It never holds the question, the answer, file names, resume text, phone numbers or emails.
 
 ### Score (in `core/score.py`)
 - Must-have skills: 60 points × (yes + 0.5 × partly) / count

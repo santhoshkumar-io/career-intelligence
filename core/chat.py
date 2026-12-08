@@ -3,13 +3,16 @@
 A fixed pipeline, not an agent loop (decision 0002). No Streamlit here.
 """
 
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
 from core import answer as answer_step
+from core import usage
 from core.facts import find_facts
 from core.forms import CHAT_END, CHAT_START, QUESTION_END, QUESTION_START, FormError, ask, wrap
+from core.log import log_question
 from core.models import Answer, QuestionSort
 from core.upload import Uploads
 
@@ -66,7 +69,7 @@ class Chat:
         try:
             sort = self.sorter(question, history, len(uploads.jobs))
         except FormError as e:
-            return Answer(answer=str(e))
+            return Answer(answer=str(e), error=str(e))
         if sort.question_type == "off_topic":
             return Answer(answer=OFF_TOPIC, question_type="off_topic")
 
@@ -74,16 +77,37 @@ class Chat:
         number = sort.job_number if sort.job_number is not None else picked
         facts = find_facts(sort.question_type, number, uploads, today)
         if facts.message:
-            return Answer(answer=facts.message, question_type=sort.question_type)
+            return Answer(
+                answer=facts.message, question_type=sort.question_type, job_number=facts.job_number
+            )
         try:
             return self.answerer(question, history, facts)
         except FormError as e:
-            return Answer(answer=str(e), question_type=sort.question_type)
+            return Answer(
+                answer=str(e),
+                question_type=sort.question_type,
+                job_number=facts.job_number,
+                error=str(e),
+            )
 
     def ask(self, question: str, picked: int | None, uploads: Uploads, today: date) -> None:
+        """Answer, save both messages, and write one log line (V5)."""
         question = question.strip()
         if not question:
             return
-        got = self.reply(question, picked, uploads, today)
+        started = time.perf_counter()
+        with usage.meter() as used:
+            got = self.reply(question, picked, uploads, today)
+        log_question(
+            question_type=got.question_type,
+            job_number=got.job_number,
+            gpt_calls=used.calls,
+            input_tokens=used.input_tokens,
+            output_tokens=used.output_tokens,
+            cost_usd=used.cost_usd(),
+            seconds=time.perf_counter() - started,
+            proof_lines_dropped=got.not_checked,
+            error=got.error,
+        )
         self.messages.append(Message("user", question))
         self.messages.append(Message("assistant", got.answer, got))

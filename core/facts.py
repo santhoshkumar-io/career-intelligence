@@ -41,6 +41,7 @@ class Facts:
     message: str | None = None
     text: str = ""  # the facts for GPT, already in their data markers
     has_resume: bool = False
+    resume_text: str = ""  # what proof lines are checked against (V5), never sent as-is
     # Built by code, shown as they are:
     missing: list[str] = field(default_factory=list)
     partly: list[str] = field(default_factory=list)
@@ -171,7 +172,11 @@ def find_facts(
     question_type: QuestionType, number: int | None, uploads: Uploads, today: date
 ) -> Facts:
     """The saved data a question needs, or a fixed message if something is missing."""
-    facts = Facts(question_type=question_type, has_resume=uploads.resume is not None)
+    facts = Facts(
+        question_type=question_type,
+        has_resume=uploads.resume is not None,
+        resume_text=uploads.resume.text if uploads.resume else "",
+    )
     resume, jobs = uploads.resume, uploads.jobs
 
     if number is not None and not 1 <= number <= len(jobs):

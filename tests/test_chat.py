@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from core.answer import BAD_ANSWER, NOT_FOUND, NOT_FOUND_NO_RESUME, answer, build_input, finish
+from core.answer import BAD_ANSWER, NOT_FOUND, answer, build_input, finish
 from core.chat import BAD_SORT, HISTORY, OFF_TOPIC, Chat, sort_question
 from core.facts import build_table, find_facts
 from core.forms import CHAT_START, QUESTION_END, QUESTION_START, FormError
@@ -37,10 +37,12 @@ def test_not_found_shows_the_fixed_text(up):
     assert got.answer == NOT_FOUND and got.proof_lines == [] and got.not_found
 
 
-def test_not_found_without_a_resume_says_files():
-    reply = AnswerReply(answer="x", proof_lines=[], not_found=True)
-    facts = find_facts("interview_prep", 1, Uploads(jobs=[job(1, ["Python"])]), TODAY)
-    assert finish(reply, facts).answer == NOT_FOUND_NO_RESUME
+def test_not_found_only_replaces_experience_answers(up):
+    advice = "Say you haven't used Rust yet, and point to your Python work."
+    reply = AnswerReply(answer=advice, proof_lines=[], not_found=True)
+    facts = find_facts("interview_prep", 1, up, TODAY)
+    got = finish(reply, facts)
+    assert got.answer == advice and not got.not_found
 
 
 def test_skill_gaps_list_comes_from_code_not_gpt(up):
@@ -174,6 +176,97 @@ def test_answer_retries_once_then_errors(up):
     with pytest.raises(FormError, match=BAD_ANSWER):
         answer("q", "", facts, client)
     assert len(client.calls) == 2
+
+
+# ---------- V5: proof check and the log ----------
+
+
+def test_faked_answer_quoting_a_line_not_in_the_resume_is_marked_not_checked(up):
+    reply = AnswerReply(
+        answer="You led a team of 12 at Acme.",
+        proof_lines=["Led a team of 12 engineers at Acme.", "Built APIs in Python at Acme"],
+        not_found=False,
+    )
+    c = chat(answerer=FakeAnswerer(reply))
+    c.ask("Have I led a team?", None, up, TODAY)
+    got = c.messages[-1].answer
+    assert got.not_checked == 1
+    assert got.proof_lines == ["Built APIs in Python at Acme"]
+
+
+def test_every_question_writes_one_log_line(up):
+    import json
+
+    from core.log import log_path
+
+    c = chat(FakeSorter(says={"poem": ("off_topic", None)}))
+    c.ask("Do I know SQL?", 2, up, TODAY)
+    c.ask("Write me a poem", None, up, TODAY)
+    lines = [json.loads(x) for x in log_path().read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == 2
+    assert lines[0]["question_type"] == "experience" and lines[0]["job_number"] == 2
+    assert lines[1]["question_type"] == "off_topic"
+    assert set(lines[0]) == {
+        "time", "question_type", "job_number", "gpt_calls", "input_tokens", "output_tokens",
+        "cost_usd", "seconds", "proof_lines_dropped", "error",
+    }
+
+
+def test_log_counts_tokens_and_cost(up):
+    import json
+    from types import SimpleNamespace
+
+    from core.log import log_path
+
+    def used(i, o):
+        return SimpleNamespace(
+            input_tokens=i, output_tokens=o, input_tokens_details=SimpleNamespace(cached_tokens=0)
+        )
+
+    class Reply:
+        def __init__(self, parsed, u):
+            self.output_parsed, self.usage = parsed, u
+
+    sort = QuestionSort(question_type="experience", job_number=None)
+    ans = AnswerReply(answer="Yes.", proof_lines=[], not_found=False)
+    replies = [Reply(sort, used(1000, 10)), Reply(ans, used(3000, 200))]
+
+    class Client:
+        def __init__(self):
+            self.responses = self
+
+        def parse(self, **kw):
+            return replies.pop(0)
+
+    client = Client()
+    c = Chat(
+        sorter=lambda q, h, n: sort_question(q, h, n, client),
+        answerer=lambda q, h, f: answer(q, h, f, client),
+    )
+    c.ask("Do I know SQL?", None, up, TODAY)
+    line = json.loads(log_path().read_text(encoding="utf-8"))
+    assert line["gpt_calls"] == 2
+    assert line["input_tokens"] == 4000 and line["output_tokens"] == 210
+    assert line["cost_usd"] == pytest.approx((4000 * 0.75 + 210 * 4.50) / 1_000_000)
+
+
+def test_log_has_no_resume_text_phone_or_email():
+    from core.log import log_path
+    from tests.test_doc_type import RESUME
+
+    u = Uploads(resume=replace(resume(), text=RESUME))
+    reply = AnswerReply(
+        answer="Reach me at jane.doe@example.com or +91 98765 43210.",
+        proof_lines=["jane.doe@example.com", "Bengaluru | jane.doe@example.com | +91 98765 43210"],
+        not_found=False,
+    )
+    c = chat(answerer=FakeAnswerer(reply))
+    c.ask("What is my email jane.doe@example.com and phone +91 98765 43210?", None, u, TODAY)
+    c = chat(answerer=FakeAnswerer(fail=1))
+    c.ask("Tell me about Jane Doe at Acme Ltd", None, u, TODAY)
+    log = log_path().read_text(encoding="utf-8")
+    for secret in ("jane.doe@example.com", "98765", "43210", "Jane Doe", "Acme", "Bengaluru"):
+        assert secret not in log
 
 
 def test_no_key_becomes_a_chat_message(up):

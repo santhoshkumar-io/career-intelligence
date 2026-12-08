@@ -92,6 +92,8 @@ class ScoreCard:
     missing: list[str] = field(default_factory=list)  # "no" skills, must-haves first
     partly: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # Skills counted as no because their proof line wasn't found in the resume (V5).
+    not_checked: list[str] = field(default_factory=list)
 
 
 def _share(matches: list[SkillMatch]) -> float:
@@ -134,4 +136,5 @@ def score(
         missing=[m.skill for m in must + nice if m.verdict == "no"],
         partly=[m.skill for m in must + nice if m.verdict == "partly"],
         notes=notes,
+        not_checked=[m.skill for m in must + nice if m.not_checked],
     )
