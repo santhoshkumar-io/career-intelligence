@@ -1,0 +1,221 @@
+"""Pick the facts a chat question needs, from saved data only.
+
+No search and no GPT: this only picks from the saved forms, match results and score cards.
+This is the one place vector search would change later (V7, decision 0001).
+
+Jobs are numbered in upload order: #1 is the first job post kept. The number never changes
+when scores change, so "Job #2" means the same job all through the chat.
+"""
+
+import json
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from core.forms import FACTS_END, FACTS_START, wrap
+from core.models import JobForm, QuestionType, ResumeForm
+from core.score import MUST_POINTS, NICE_POINTS, YEARS_POINTS, experience
+from core.upload import Fit, KeptFile, Uploads
+
+# Fixed replies when something the question needs isn't there.
+NEED_RESUME = {
+    "skill_gaps": "Add your resume to see which skills you're missing.",
+    "experience": "Add your resume to ask about your experience.",
+    "compare_jobs": "Add your resume to compare your fit across jobs.",
+}
+NEED_JOB = {
+    "skill_gaps": "Add a job post to ask about skill gaps.",
+    "interview_prep": "Add a job post to prepare for its interview.",
+    "compare_jobs": "Add a job post to compare your fit.",
+}
+WHICH_JOB = 'Which job? Pick one in the job list above the chat, or say "Job #2".'
+NOT_MATCHED = "Job #{n} hasn't been matched yet. Press Retry on its score card, then ask again."
+
+
+@dataclass
+class Facts:
+    """What find_facts returns. If `message` is set, the app shows it and asks GPT nothing."""
+
+    question_type: QuestionType
+    job_number: int | None = None
+    message: str | None = None
+    text: str = ""  # the facts for GPT, already in their data markers
+    has_resume: bool = False
+    # Built by code, shown as they are:
+    missing: list[str] = field(default_factory=list)
+    partly: list[str] = field(default_factory=list)
+    table: list[dict[str, Any]] = field(default_factory=list)
+
+
+# ---------- Job numbers and names ----------
+
+
+def job_title(job: KeptFile) -> str:
+    form = job.form
+    title = (form.title if isinstance(form, JobForm) and form.title else None) or job.name
+    if isinstance(form, JobForm) and form.company:
+        title += f" at {form.company}"
+    return title
+
+
+def job_number(uploads: Uploads, job_id: str) -> int:
+    """1-based, in upload order."""
+    return next(i for i, j in enumerate(uploads.jobs, 1) if j.id == job_id)
+
+
+def job_label(uploads: Uploads, job: KeptFile) -> str:
+    return f"#{job_number(uploads, job.id)} {job_title(job)}"
+
+
+def no_such_job(n: int, count: int) -> str:
+    if count == 0:
+        return f"There's no Job #{n}. You haven't added any job posts yet."
+    posts = "1 job post" if count == 1 else f"{count} job posts"
+    return f"There's no Job #{n}. You have {posts}."
+
+
+# ---------- Code-built answers ----------
+
+
+def _rows_by_id(uploads: Uploads, today: date) -> dict[str, Fit]:
+    return {r.job.id: r for r in uploads.fit(today)}
+
+
+def build_table(uploads: Uploads, today: date) -> list[dict[str, Any]]:
+    """One row per job, best score first, read straight from the score cards."""
+    rows = []
+    for r in uploads.fit(today):
+        label = job_label(uploads, r.job)
+        if r.card is None:
+            rows.append(
+                {
+                    "Job": label,
+                    "Fit score": None,
+                    f"Must-have (/{MUST_POINTS})": None,
+                    f"Nice-to-have (/{NICE_POINTS})": None,
+                    f"Years (/{YEARS_POINTS})": None,
+                    "Missing": r.error or "Not matched yet",
+                }
+            )
+            continue
+        c = r.card
+        rows.append(
+            {
+                "Job": label,
+                "Fit score": c.total,
+                f"Must-have (/{MUST_POINTS})": c.must,
+                f"Nice-to-have (/{NICE_POINTS})": c.nice,
+                f"Years (/{YEARS_POINTS})": c.years_points,
+                "Missing": ", ".join(c.missing) or "nothing",
+            }
+        )
+    return rows
+
+
+# ---------- Facts as text for GPT ----------
+
+
+def _resume_part(resume: KeptFile, today: date) -> str:
+    form = resume.form
+    if not isinstance(form, ResumeForm):
+        return "RESUME FORM: not available"
+    years, _ = experience(form.jobs, today)
+    data = form.model_dump(exclude={"document_type", "type_reason"})
+    return (
+        "RESUME FORM (filled from the resume):\n"
+        + json.dumps(data, ensure_ascii=False, indent=1)
+        + f"\n\nYEARS OF EXPERIENCE (worked out by the app): {round(years, 1):g}"
+    )
+
+
+def _job_part(uploads: Uploads, job: KeptFile) -> str:
+    form = job.form
+    data = form.model_dump(exclude={"document_type", "type_reason"}) if form else {}
+    return f"JOB #{job_number(uploads, job.id)} FORM (filled from the job post):\n" + json.dumps(
+        data, ensure_ascii=False, indent=1
+    )
+
+
+def _match_part(uploads: Uploads, row: Fit) -> str:
+    n = job_number(uploads, row.job.id)
+    lines = [f"MATCH RESULTS FOR JOB #{n} (resume vs this job's skills):"]
+    for m in row.matches:
+        kind = "must-have" if m.kind == "must" else "nice-to-have"
+        proof = f' (proof: "{m.proof}")' if m.proof else ""
+        lines.append(f"- {m.skill} ({kind}): {m.verdict}{proof}")
+    c = row.card
+    if c:
+        needed = c.years_needed if c.years_needed else "not stated"
+        lines.append(
+            f"\nSCORE CARD FOR JOB #{n} (worked out by the app): total {c.total:g} / 100 = "
+            f"must-have {c.must:g} / {MUST_POINTS} + nice-to-have {c.nice:g} / {NICE_POINTS} "
+            f"+ years {c.years_points:g} / {YEARS_POINTS}. Your years: {c.your_years:g}; "
+            f"years needed: {needed}."
+        )
+        lines.append("Missing: " + (", ".join(c.missing) or "nothing"))
+        lines.append("Partly there: " + (", ".join(c.partly) or "nothing"))
+    return "\n".join(lines)
+
+
+def _table_part(table: list[dict[str, Any]]) -> str:
+    lines = ["ALL JOBS, BEST FIT FIRST (worked out by the app):"]
+    for row in table:
+        lines.append("- " + "; ".join(f"{k}: {v}" for k, v in row.items()))
+    return "\n".join(lines)
+
+
+# ---------- find_facts ----------
+
+
+def find_facts(
+    question_type: QuestionType, number: int | None, uploads: Uploads, today: date
+) -> Facts:
+    """The saved data a question needs, or a fixed message if something is missing."""
+    facts = Facts(question_type=question_type, has_resume=uploads.resume is not None)
+    resume, jobs = uploads.resume, uploads.jobs
+
+    if number is not None and not 1 <= number <= len(jobs):
+        facts.message = no_such_job(number, len(jobs))
+        return facts
+    if number is None and len(jobs) == 1 and question_type != "compare_jobs":
+        number = 1  # only one job: that's the one
+    facts.job_number = number
+
+    if not resume and question_type in NEED_RESUME:
+        facts.message = NEED_RESUME[question_type]
+        return facts
+    if not jobs and question_type in NEED_JOB:
+        facts.message = NEED_JOB[question_type]
+        return facts
+
+    parts: list[str] = [f"QUESTION TYPE: {question_type}"]
+    if resume and question_type in ("experience", "interview_prep"):
+        parts.append(_resume_part(resume, today))
+
+    if question_type == "compare_jobs":
+        facts.table = build_table(uploads, today)
+        parts.append(_table_part(facts.table))
+    elif question_type in ("skill_gaps", "interview_prep") and number is None:
+        facts.message = WHICH_JOB
+        return facts
+
+    if number is not None and question_type != "compare_jobs":
+        job = jobs[number - 1]
+        parts.append(_job_part(uploads, job))
+        if resume:
+            row = _rows_by_id(uploads, today)[job.id]
+            if row.card is None:
+                if question_type == "skill_gaps":
+                    facts.message = NOT_MATCHED.format(n=number)
+                    return facts
+            else:
+                parts.append(_match_part(uploads, row))
+                if question_type == "skill_gaps":
+                    facts.missing = list(row.card.missing)
+                    facts.partly = list(row.card.partly)
+
+    text = wrap("\n\n".join(parts), FACTS_START, FACTS_END)
+    if resume and question_type in ("experience", "interview_prep"):
+        text += "\n\n" + wrap(resume.text)  # proof lines must quote this
+    facts.text = text
+    return facts

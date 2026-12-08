@@ -23,3 +23,7 @@ Next I connected the OpenAI API. GPT now reads each uploaded file and fills in a
 ## Matching and scoring
 
 Then I added matching. GPT checks each skill a job post asks for and marks it as yes, partly or no, quoting a line from the resume as proof. Plain Python works out the score from those answers, so GPT never makes up a number. Each job post gets a score out of 100, and the app shows where it comes from and which skills are missing.
+
+## Chatting about the jobs
+
+Next I added a chat, so the user can ask about their fit, skill gaps, experience or interview prep, either for one job post or for all of them. For each question, the app picks only the facts it needs from what it has already saved: the forms, the match results and the scores. GPT answers from those facts alone and replies in a fixed form, with proof lines from the resume. The lists of missing skills and the table comparing the jobs are built in plain Python, so they always match the score cards.

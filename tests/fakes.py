@@ -94,3 +94,51 @@ class FakeMatcher:
             proof = f"proof for {skill}" if verdict != "no" else None
             out.append(SkillMatch(skill=skill, kind=kind, verdict=verdict, proof=proof))
         return out
+
+
+class FakeSorter:
+    """Sorts chat questions without GPT. `says` maps a phrase in the question →
+    (question_type, job_number). Otherwise `default`. `fail` raises FormError N times."""
+
+    def __init__(self, says=None, default=("experience", None), fail: int = 0):
+        self.says = says or {}
+        self.default = default
+        self.fail = fail
+        self.calls: list[tuple[str, str, int]] = []
+
+    def __call__(self, question, history, job_count):
+        from core.chat import BAD_SORT
+        from core.forms import FormError
+        from core.models import QuestionSort
+
+        self.calls.append((question, history, job_count))
+        if self.fail:
+            self.fail -= 1
+            raise FormError(BAD_SORT)
+        kind, number = next(
+            (v for phrase, v in self.says.items() if phrase in question.lower()), self.default
+        )
+        return QuestionSort(question_type=kind, job_number=number)
+
+
+class FakeAnswerer:
+    """Answers without GPT: returns `reply` (an AnswerReply) put together with the facts."""
+
+    def __init__(self, reply=None, fail: int = 0):
+        from core.models import AnswerReply
+
+        self.reply = reply or AnswerReply(
+            answer="Here is what I found.", proof_lines=["proof line"], not_found=False
+        )
+        self.fail = fail
+        self.calls: list = []  # (question, history, facts)
+
+    def __call__(self, question, history, facts):
+        from core.answer import BAD_ANSWER, finish
+        from core.forms import FormError
+
+        self.calls.append((question, history, facts))
+        if self.fail:
+            self.fail -= 1
+            raise FormError(BAD_ANSWER)
+        return finish(self.reply, facts)

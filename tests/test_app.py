@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from core.chat import OFF_TOPIC, Chat
 from core.upload import Uploads
-from tests.fakes import FakeFiller, FakeMatcher
+from tests.fakes import FakeAnswerer, FakeFiller, FakeMatcher, FakeSorter
 from tests.pdf_maker import make_pdf, make_scanned_pdf
 from tests.test_doc_type import JOB_POST, RESUME
 
@@ -18,10 +19,18 @@ RECIPE = "Banana bread\nIngredients\n3 bananas, 2 cups flour\nMethod\nBake for 6
 PLAIN_RESUME = "Worked at Acme on data pipelines, 2019 - 2022. Then at Beta, 2022 - present."
 
 
-def start(filler: FakeFiller | None = None, matcher: FakeMatcher | None = None) -> AppTest:
+def start(
+    filler: FakeFiller | None = None,
+    matcher: FakeMatcher | None = None,
+    sorter: FakeSorter | None = None,
+    answerer: FakeAnswerer | None = None,
+) -> AppTest:
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["uploads"] = Uploads(
         filler=filler or FakeFiller(), matcher=matcher or FakeMatcher()
+    )
+    at.session_state["chat"] = Chat(
+        sorter=sorter or FakeSorter(), answerer=answerer or FakeAnswerer()
     )
     return at.run()
 
@@ -207,3 +216,78 @@ def test_rerunning_the_page_does_not_match_again():
     at.run()
     at.run()
     assert matcher.calls == 1
+
+
+# ---------- V4: chat ----------
+
+
+def markdown(at: AppTest) -> str:
+    return "\n".join(m.value for m in at.markdown)
+
+
+def ask(at: AppTest, question: str) -> AppTest:
+    at.chat_input[0].set_value(question).run()
+    return at
+
+
+def test_chat_is_off_when_nothing_is_uploaded(at):
+    assert not at.chat_input
+    assert "Upload your resume or a job post to start chatting." in [c.value for c in at.caption]
+
+
+def test_cards_show_their_upload_number():
+    at = start(matcher=TwoScores())
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1), jd(2)]).run()
+    titles = [m.value for m in at.markdown if m.value.startswith("### ")]
+    # Job #2 scored best, so its card is first, but it keeps its number.
+    assert titles == ["### #2 Software Engineer at Acme", "### #1 Software Engineer at Acme"]
+
+
+def test_resume_only_chat_answers_and_fit_still_asks_for_a_job(at):
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    assert "Add a job post to see your fit." in [i.value for i in at.info]
+    assert not at.selectbox  # no jobs, no job picker
+    ask(at, "Do I know SQL?")
+    assert "Here is what I found." in markdown(at)
+    assert '- "proof line"' in markdown(at)
+
+
+def test_gaps_list_is_shown():
+    sorter = FakeSorter(default=("skill_gaps", None))
+    at = start(matcher=FakeMatcher({"SQL": "partly", "AWS": "no"}), sorter=sorter)
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1)]).run()
+    ask(at, "What skills am I missing for Job #1?")
+    text = markdown(at)
+    assert text.count("**Missing:** AWS") == 2  # the card and the answer
+    assert text.count("**Partly there:** SQL") == 2
+
+
+def test_compare_all_shows_a_table_matching_the_cards():
+    at = start(matcher=TwoScores(), sorter=FakeSorter(default=("compare_jobs", None)))
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1), jd(2)]).run()
+    ask(at, "Compare all")
+    table = next(d.value for d in at.dataframe if "Fit score" in d.value.columns)
+    assert list(table["Job"]) == ["#2 Software Engineer at Acme", "#1 Software Engineer at Acme"]
+    assert [f"{s:.1f} / 100" for s in table["Fit score"]] == metrics(at)
+
+
+def test_job_picker_is_sent_with_the_question():
+    answerer = FakeAnswerer()
+    at = start(sorter=FakeSorter(default=("interview_prep", None)), answerer=answerer)
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    jobs_box(at).set_value([jd(1), jd(2)]).run()
+    picker = at.selectbox[0]
+    assert picker.options[0] == "Compare all"
+    picker.set_value(2).run()
+    ask(at, "How should I prepare?")
+    assert answerer.calls[0][2].job_number == 2
+
+
+def test_off_topic_reply_on_screen(at):
+    at.session_state["chat"].sorter = FakeSorter(default=("off_topic", None))
+    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
+    ask(at, "Write me a poem")
+    assert OFF_TOPIC in markdown(at)

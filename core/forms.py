@@ -35,8 +35,24 @@ def fill_job(text: str, client: Any = None) -> JobForm:
     return ask("fill_job", wrap(text), JobForm, client)
 
 
-# Every marker any prompt uses. All are removed from uploaded text before wrapping.
-MARKERS: list[str] = [START, END, "<<<JOB_SKILLS_START>>>", "<<<JOB_SKILLS_END>>>"]
+# Chat (V4): earlier messages, the new question, and the facts the app found.
+CHAT_START, CHAT_END = "<<<CHAT_START>>>", "<<<CHAT_END>>>"
+QUESTION_START, QUESTION_END = "<<<QUESTION_START>>>", "<<<QUESTION_END>>>"
+FACTS_START, FACTS_END = "<<<FACTS_START>>>", "<<<FACTS_END>>>"
+
+# Every marker any prompt uses. All are removed from wrapped text before wrapping.
+MARKERS: list[str] = [
+    START,
+    END,
+    "<<<JOB_SKILLS_START>>>",
+    "<<<JOB_SKILLS_END>>>",
+    CHAT_START,
+    CHAT_END,
+    QUESTION_START,
+    QUESTION_END,
+    FACTS_START,
+    FACTS_END,
+]
 
 
 def wrap(text: str, start: str = START, end: str = END) -> str:

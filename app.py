@@ -4,7 +4,9 @@ from datetime import date
 
 import streamlit as st
 
-from core.models import JobForm, ResumeForm
+from core.chat import Chat
+from core.facts import job_label
+from core.models import Answer, JobForm, ResumeForm
 from core.score import MUST_POINTS, NICE_POINTS, YEARS_POINTS
 from core.upload import (
     ALLOWED_TYPES,
@@ -27,6 +29,7 @@ state.setdefault("uploads", Uploads())
 state.setdefault("resume_box", 0)  # bump to empty the resume box
 state.setdefault("jobs_box", 0)  # bump to empty the job posts box
 state.setdefault("messages", [])  # (kind, text) from the last upload, shown once
+state.setdefault("chat", Chat())
 up: Uploads = state.uploads
 
 
@@ -149,10 +152,7 @@ VERDICT_LABEL = {"yes": "Yes", "partly": "Partly", "no": "No"}
 
 
 def show_card(row: Fit) -> None:
-    form = row.job.form
-    title = (form.title if isinstance(form, JobForm) and form.title else None) or row.job.name
-    if isinstance(form, JobForm) and form.company:
-        title += f" at {form.company}"
+    title = job_label(up, row.job)  # "#2 Software Engineer at Acme" (upload order)
     with st.container(border=True):
         if row.error:
             st.error(f"**{title}**: {row.error}")
@@ -196,6 +196,45 @@ if up.resume or up.jobs:
         st.info("Add a job post to see your fit.")
     else:
         st.info("Add your resume to see your fit.")
+
+# ---------- Chat (V4) ----------
+
+
+def show_answer(a: Answer) -> None:
+    st.markdown(a.answer)
+    if a.missing or a.partly:
+        st.markdown("**Missing:** " + (", ".join(a.missing) or "nothing"))
+        st.markdown("**Partly there:** " + (", ".join(a.partly) or "nothing"))
+    if a.table:
+        st.dataframe(a.table, hide_index=True, width="stretch")
+    if a.proof_lines:
+        st.markdown("**From your resume**\n" + bullets([f'"{p}"' for p in a.proof_lines]))
+
+
+chat: Chat = state.chat
+chat.sync(up)
+if not (up.resume or up.jobs):
+    st.caption("Upload your resume or a job post to start chatting.")
+else:
+    st.subheader("Ask about your fit")
+    picked = None
+    if up.jobs:
+        picked = st.selectbox(
+            "Which job?",
+            [None, *range(1, len(up.jobs) + 1)],
+            format_func=lambda n: "Compare all" if n is None else job_label(up, up.jobs[n - 1]),
+        )
+    for m in chat.messages:
+        with st.chat_message(m.role):
+            if m.answer:
+                show_answer(m.answer)
+            else:
+                st.markdown(m.text)
+    question = st.chat_input("Ask about fit, skill gaps, experience or interview prep")
+    if question:
+        with st.spinner("Thinking…"):
+            chat.ask(question, picked, up, date.today())
+        st.rerun()
 
 # ---------- What the app has read ----------
 

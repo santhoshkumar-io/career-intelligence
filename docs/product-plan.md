@@ -220,7 +220,18 @@ Last, and optional. The app works without it (decision 0001).
 - **Resume form:** `document_type: resume|job_post|other`, `type_reason: str`, `skills: list[str]`, `jobs: list[{title, company, start: "YYYY-MM", end: "YYYY-MM" | "present", summary}]`, `projects: list[{name, summary, skills}]`, `education: list[str]`
 - **Job form:** `document_type: resume|job_post|other`, `type_reason: str`, `title`, `company`, `must_have: list[str]`, `nice_to_have: list[str]`, `years_needed: int | None`, `duties: list[str]`
 - **Match result:** per skill `{skill, kind: must|nice, verdict: yes|partly|no, proof: str | None}`
-- **Answer:** `{answer: str, proof_lines: list[str], question_type, not_found: bool}`
+- **Answer:** `{answer: str, proof_lines: list[str], question_type, not_found: bool}`. GPT fills only `answer`, `proof_lines` and `not_found`; `question_type` comes from the sort step. The code adds `missing`, `partly` (skill gaps) and `table` (compare all) from the saved match results and score cards.
+
+### Chat (V4)
+- Jobs are numbered in upload order: #1 is the first job post kept. Score cards show the number, so "Job #2" means the same job even though the cards are sorted best first.
+- The job named in the question wins; otherwise the job picker above the chat decides. With only one job post, it is used without asking.
+- The missing-skills list and the compare table are built by code, never by GPT, so they always match the score cards. GPT writes the advice and summary around them.
+- Fixed replies, written by code with no answer call:
+  - Off-topic: "I can only help with your resume and these job posts: fit, skill gaps, experience and interview prep."
+  - `not_found`: "I don't see this in your resume."
+  - A job that isn't there: "There's no Job #7. You have 3 job posts."
+  - Something missing: "Add your resume to …" / "Add a job post to …". A gap question with several jobs and none picked: "Which job?"
+- Replacing or removing the resume clears the chat.
 
 ### Score (in `core/score.py`)
 - Must-have skills: 60 points × (yes + 0.5 × partly) / count

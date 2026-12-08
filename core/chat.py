@@ -1,0 +1,89 @@
+"""The chat: sort the question → find the facts → answer from the facts only.
+
+A fixed pipeline, not an agent loop (decision 0002). No Streamlit here.
+"""
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any, Literal
+
+from core import answer as answer_step
+from core.facts import find_facts
+from core.forms import CHAT_END, CHAT_START, QUESTION_END, QUESTION_START, FormError, ask, wrap
+from core.models import Answer, QuestionSort
+from core.upload import Uploads
+
+HISTORY = 6  # the last 6 chat messages go with each question
+BAD_SORT = "Couldn't understand that question. Try asking it another way."
+OFF_TOPIC = (
+    "I can only help with your resume and these job posts: fit, skill gaps, experience "
+    "and interview prep."
+)
+
+
+def sort_question(question: str, history: str, job_count: int, client: Any = None) -> QuestionSort:
+    """One GPT call: what kind of question, and which job it names (if any)."""
+    data = "\n\n".join(
+        [
+            wrap(history or "(none)", CHAT_START, CHAT_END),
+            wrap(question, QUESTION_START, QUESTION_END),
+            f"Number of job posts uploaded: {job_count}",
+        ]
+    )
+    return ask("sort", data, QuestionSort, client, bad_shape=BAD_SORT)
+
+
+@dataclass
+class Message:
+    role: Literal["user", "assistant"]
+    text: str
+    answer: Answer | None = None
+
+
+@dataclass
+class Chat:
+    """The chat for this session. `sorter` and `answerer` are swapped for fakes in tests."""
+
+    messages: list[Message] = field(default_factory=list)
+    sorter: Any = sort_question
+    answerer: Any = answer_step.answer
+    resume_id: str | None = None
+
+    def history(self) -> str:
+        last = self.messages[-HISTORY:]
+        return "\n".join(f"{m.role}: {m.text}" for m in last)
+
+    def sync(self, uploads: Uploads) -> None:
+        """A replaced or removed resume clears the chat: old answers were about another one."""
+        current = uploads.resume.id if uploads.resume else None
+        if self.resume_id is not None and current != self.resume_id:
+            self.messages = []
+        self.resume_id = current
+
+    def reply(self, question: str, picked: int | None, uploads: Uploads, today: date) -> Answer:
+        """Work out the answer. Never raises: errors come back as a plain reply."""
+        history = self.history()
+        try:
+            sort = self.sorter(question, history, len(uploads.jobs))
+        except FormError as e:
+            return Answer(answer=str(e))
+        if sort.question_type == "off_topic":
+            return Answer(answer=OFF_TOPIC, question_type="off_topic")
+
+        # The job named in the question wins; otherwise the job picker decides.
+        number = sort.job_number if sort.job_number is not None else picked
+        facts = find_facts(sort.question_type, number, uploads, today)
+        if facts.message:
+            return Answer(answer=facts.message, question_type=sort.question_type)
+        try:
+            return self.answerer(question, history, facts)
+        except FormError as e:
+            return Answer(answer=str(e), question_type=sort.question_type)
+
+    def ask(self, question: str, picked: int | None, uploads: Uploads, today: date) -> None:
+        question = question.strip()
+        if not question:
+            return
+        got = self.reply(question, picked, uploads, today)
+        self.messages.append(Message("user", question))
+        self.messages.append(Message("assistant", got.answer, got))

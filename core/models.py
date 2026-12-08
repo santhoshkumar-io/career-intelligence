@@ -4,7 +4,7 @@ Fields follow the Reference section of docs/product-plan.md.
 """
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -97,3 +97,45 @@ class SkillMatch(BaseModel):
     kind: SkillKind
     verdict: Verdict
     proof: str | None = None
+
+
+# ---------- V4: chat ----------
+
+QuestionType = Literal["skill_gaps", "experience", "interview_prep", "compare_jobs", "off_topic"]
+
+
+class QuestionSort(BaseModel):
+    """What GPT returns when it sorts a chat question."""
+
+    question_type: QuestionType = Field(description="What kind of question this is")
+    job_number: int | None = Field(
+        description='The job number the question names ("Job #2" → 2), or null if none'
+    )
+
+
+class AnswerReply(BaseModel):
+    """What GPT returns for an answer. The code adds the rest (see Answer)."""
+
+    answer: str = Field(description="The answer, short, from the facts only")
+    proof_lines: list[str] = Field(
+        description="Short exact quotes from the resume text that support the answer"
+    )
+    not_found: bool = Field(
+        description="True when the question asks about something the resume doesn't show"
+    )
+
+
+class Answer(BaseModel):
+    """One chat reply as the screen shows it.
+
+    `question_type` comes from the sort step. `missing`, `partly` and `table` are built by
+    code from the saved match results and score cards, never by GPT.
+    """
+
+    answer: str
+    question_type: QuestionType | None = None  # None: a fixed reply or an error
+    proof_lines: list[str] = Field(default_factory=list)
+    not_found: bool = False
+    missing: list[str] = Field(default_factory=list)
+    partly: list[str] = Field(default_factory=list)
+    table: list[dict[str, Any]] = Field(default_factory=list)
