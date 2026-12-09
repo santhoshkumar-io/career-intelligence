@@ -1,0 +1,20 @@
+Machine Learning Engineer – Bengaluru
+About the role
+Join our team to put machine learning models into production.
+
+Responsibilities
+- Train and evaluate models
+- Ship models as APIs
+- Monitor models in production
+
+Requirements
+- 3+ years of experience with Python
+- scikit-learn or PyTorch
+- SQL and data pipelines
+- Docker
+
+Nice to have
+- MLflow
+- AWS SageMaker
+
+Benefits: hybrid work, health cover. How to apply: talent@example.com

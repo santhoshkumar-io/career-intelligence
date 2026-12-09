@@ -48,6 +48,38 @@ def embed(texts: list[str]) -> list[list[float]]:
     return [item.embedding for item in reply.data]
 
 
+async def embed_async(texts: list[str]) -> list[list[float]]:
+    """`embed` on the async client (V10: the pieces are embedded at upload, beside the forms)."""
+    try:
+        client = llm.async_client("upload")
+        reply = await client.embeddings.create(model=config.EMBED_MODEL, input=texts)
+    except llm.NoKey as e:
+        raise SearchError("no API key") from e
+    except openai.OpenAIError as e:
+        raise SearchError(type(e).__name__) from e
+    return [item.embedding for item in reply.data]
+
+
+def needs_search(text: str, k: int = TOP) -> list[Piece] | None:
+    """The pieces to embed, or None if the resume is too short to be worth searching."""
+    pieces = cut(text)
+    return pieces if len(pieces) > k else None
+
+
+def store(session_id: str, resume_id: str, pieces: list[Piece], vectors: list[list[float]]) -> None:
+    """Keep vectors made elsewhere (at upload). A later search then makes no embedding call
+    for the pieces."""
+    try:
+        _add(session_id, resume_id, pieces, vectors)
+    except Exception as e:  # Chroma or a bad vector: the question time search tries again
+        raise SearchError(type(e).__name__) from e
+
+
+def has(session_id: str, resume_id: str) -> bool:
+    with _lock:
+        return name_for(session_id, resume_id) in _kept
+
+
 def top_pieces(
     session_id: str,
     resume_id: str,
@@ -105,6 +137,27 @@ def _client() -> Any:
     return _store
 
 
+_warming: threading.Thread | None = None
+
+
+def warm_up() -> None:
+    """Load Chroma in the background, once per process (V10). Loading takes about 2 s; done
+    at app start, it never delays an upload."""
+    global _warming
+    if _warming is not None or _store is not None:
+        return
+
+    def load() -> None:
+        try:
+            with _lock:
+                _client()
+        except Exception:  # the first search will try again, and fall back if it must
+            pass
+
+    _warming = threading.Thread(target=load, name="chroma-warm-up", daemon=True)
+    _warming.start()
+
+
 def _sweep_locked(now: float) -> None:
     """Delete collections of sessions idle for more than an hour, then keep at most
     MAX_COLLECTIONS. Call with the lock held."""
@@ -136,6 +189,11 @@ def _collection(session_id: str, resume_id: str, pieces: list[Piece], embedder: 
             _kept.move_to_end(name)
             return _client().get_collection(name)
     vectors = embedder([piece_text(p) for p in pieces])  # outside the lock: a network call
+    return _add(session_id, resume_id, pieces, vectors)
+
+
+def _add(session_id: str, resume_id: str, pieces: list[Piece], vectors: list[list[float]]) -> Any:
+    name = name_for(session_id, resume_id)
     with _lock:
         store = _client()
         collection = store.get_or_create_collection(
@@ -149,6 +207,7 @@ def _collection(session_id: str, resume_id: str, pieces: list[Piece], embedder: 
             )
         _kept[name] = session_id
         _kept.move_to_end(name)
+        _active[session_id] = clock()  # storing is an action
         _sweep_locked(clock())
         return collection
 

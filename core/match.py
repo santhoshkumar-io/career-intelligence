@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from core import proof
-from core.forms import ask, wrap
+from core.forms import ask, ask_async, wrap
 from core.models import JobForm, MatchReply, SkillKind, SkillMatch
 
 SKILLS_START = "<<<JOB_SKILLS_START>>>"
@@ -76,4 +76,16 @@ def match_job(resume_text: str, job_form: JobForm, client: Any = None) -> list[S
         return []
     data = build_input(resume_text, [s for s, _ in skills])
     reply = ask("match", data, MatchReply, client, bad_shape=BAD_MATCH)
+    return apply_rules(skills, reply, resume_text)
+
+
+async def match_job_async(
+    resume_text: str, job_form: JobForm, client: Any = None
+) -> list[SkillMatch]:
+    """`match_job` on the async client (V10). The same rules apply to the reply."""
+    skills = job_skills(job_form)
+    if not skills:
+        return []
+    data = build_input(resume_text, [s for s, _ in skills])
+    reply = await ask_async("match", data, MatchReply, client, bad_shape=BAD_MATCH)
     return apply_rules(skills, reply, resume_text)

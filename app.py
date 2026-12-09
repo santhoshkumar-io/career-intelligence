@@ -27,11 +27,11 @@ st.caption(
     f"PDF or .txt only, under {MAX_FILE_MB} MB each. 1 resume, up to {MAX_JOB_POSTS} job posts."
 )
 
+search.warm_up()  # V10: load the vector store in the background, once per process
+
 state = st.session_state
 now = time.time()
 state.setdefault("uploads", Uploads())
-state.setdefault("resume_box", 0)  # bump to empty the resume box
-state.setdefault("jobs_box", 0)  # bump to empty the job posts box
 state.setdefault("messages", [])  # (kind, text) from the last upload, shown once
 state.setdefault("chat", Chat())
 # V9: one session per tab. Everything the tab owns hangs off its id (decision 0008).
@@ -120,45 +120,52 @@ def show_messages() -> None:
         (st.error if kind == "error" else st.warning)(text)
 
 
-# ---------- Resume ----------
+# ---------- Upload: one form, one Analyse button (V10) ----------
 
-resume_box = st.file_uploader(
-    "Your resume", type=list(ALLOWED_TYPES), key=f"resume_{state.resume_box}"
-)
-if resume_box:
-    if take_upload_slots(1):
-        with st.spinner("Filling in details…"):
-            error = up.offer_resume(Upload(resume_box.name, resume_box.getvalue()))
+with st.form("upload", clear_on_submit=True):
+    resume_box = st.file_uploader("Your resume", type=list(ALLOWED_TYPES), key="resume_box")
+    jobs_box = st.file_uploader(
+        "Job posts", type=list(ALLOWED_TYPES), accept_multiple_files=True, key="jobs_box"
+    )
+    analyse = st.form_submit_button("Analyse", type="primary")
+
+if analyse and (resume_box or jobs_box):
+    resume = Upload(resume_box.name, resume_box.getvalue()) if resume_box else None
+    jobs = [Upload(f.name, f.getvalue()) for f in jobs_box or []]
+    count = len(jobs) + (resume is not None)
+    if take_upload_slots(count):
+        with st.spinner("Reading and matching your files…"):
+            report = up.offer(resume, jobs)
         give_back_failed_slots()
-        state.messages = [("error", error)] if error else []
-    state.resume_box += 1
+        if report.blocked:
+            limits.uploads.refund(ip_key, count)  # nothing was read: nothing counts
+            state.messages = [("error", report.blocked)]
+        else:
+            state.messages = (
+                [("error", m) for m in report.resume + report.errors]
+                + [("warning", m) for m in report.skipped]
+            )
     st.rerun()
-
-# ---------- Job posts ----------
-
-jobs_box = st.file_uploader(
-    "Job posts", type=list(ALLOWED_TYPES), accept_multiple_files=True, key=f"jobs_{state.jobs_box}"
-)
-if jobs_box and not take_upload_slots(len(jobs_box)):
-    state.jobs_box += 1
-    st.rerun()
-if jobs_box:
-    with st.spinner("Filling in details…"):
-        result = up.offer_jobs([Upload(f.name, f.getvalue()) for f in jobs_box])
-    give_back_failed_slots()
-    if result.blocked:
-        limits.uploads.refund(ip_key, len(jobs_box))  # nothing was read: nothing counts
-        st.error(result.blocked)  # files stay in the box so the user can remove some
-    else:
-        state.messages = [("error", e) for e in result.errors] + [
-            ("warning", s) for s in result.skipped
-        ]
-        state.jobs_box += 1
-        st.rerun()
 
 show_messages()
 
 # ---------- Questions ----------
+
+for f in list(up.failed):
+    st.error(f.message)
+    retry, drop, _ = st.columns([1, 1, 3])
+    if retry.button("Retry", key=f"retry_file_{f.upload.id}", type="primary"):
+        if take_upload_slots(1):
+            with st.spinner("Trying again…"):
+                report = up.retry_failed(f.upload.id)
+            give_back_failed_slots()
+            state.messages = [("error", m) for m in report.resume + report.errors] + [
+                ("warning", m) for m in report.skipped
+            ]
+        st.rerun()
+    if drop.button("Remove", key=f"drop_file_{f.upload.id}"):
+        up.drop_failed(f.upload.id)
+        st.rerun()
 
 for u in list(up.unsure):
     st.warning(

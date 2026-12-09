@@ -40,12 +40,36 @@ def at() -> AppTest:
     return start()
 
 
-def resume_box(at: AppTest):
-    return next(u for u in at.get("file_uploader") if u.key.startswith("resume_"))
+class Box:
+    """One upload box in the upload form (V10). `upload`/`set_value` fill it; `run()` presses
+    Analyse, like a user who picks files and then clicks the button."""
+
+    def __init__(self, at: AppTest, key: str):
+        self.at = at
+        self.widget = next(u for u in at.get("file_uploader") if u.key == key)
+
+    def upload(self, name: str, data: bytes, mime: str = "application/octet-stream") -> "Box":
+        self.widget.upload(name, data, mime)
+        return self
+
+    def set_value(self, files: list[tuple[str, bytes, str]]) -> "Box":
+        self.widget.set_value(files)
+        return self
+
+    def run(self) -> AppTest:
+        return analyse(self.at)
 
 
-def jobs_box(at: AppTest):
-    return next(u for u in at.get("file_uploader") if u.key.startswith("jobs_"))
+def analyse(at: AppTest) -> AppTest:
+    return next(b for b in at.button if b.label == "Analyse").click().run()
+
+
+def resume_box(at: AppTest) -> Box:
+    return Box(at, "resume_box")
+
+
+def jobs_box(at: AppTest) -> Box:
+    return Box(at, "jobs_box")
 
 
 def shown(at: AppTest) -> str:
@@ -94,7 +118,7 @@ def test_resume_in_job_box_is_removed(at):
 def test_job_post_in_resume_box_is_removed(at):
     resume_box(at).upload("software_engineer.txt", JOB_POST.encode(), TXT).run()
     assert "looks like a job post, not a resume, so it was removed." in shown(at)
-    assert not at.button  # no question, nothing to click
+    assert [b.label for b in at.button] == ["Analyse"]  # no question, nothing to click
     assert not at.subheader  # nothing kept as resume or job post
 
 

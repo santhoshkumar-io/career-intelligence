@@ -4,20 +4,22 @@ No Streamlit here. The screen hands files in and shows the messages that come ba
 Each kept file is checked twice for its type (word check, then GPT) and gets a filled form.
 """
 
+import asyncio
 import hashlib
 import re
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any
 
-from core import forms, match
-from core.doc_type import Box, decide, word_check, word_says_wrong_box
-from core.forms import FormError
+from core import forms, match, search
+from core.doc_type import Box
 from core.models import JobForm, ResumeForm, SkillMatch
-from core.read import read_file
 from core.score import ScoreCard, score
 from core.session import new_id
+
+if TYPE_CHECKING:
+    from core.pipeline import Report
 
 ALLOWED_TYPES = ("pdf", "txt")
 MAX_FILE_MB = 5
@@ -166,15 +168,22 @@ class JobResult:
     skipped: list[str] = field(default_factory=list)  # copies and wrong-box files, left out
 
 
-Step = tuple[Literal["error", "removed", "keep", "ask"], Any]
+@dataclass(frozen=True)
+class Failed:
+    """A file whose form couldn't be filled (OpenAI down, a broken reply). Shown with Retry."""
+
+    box: Box
+    upload: Upload
+    message: str
 
 
 @dataclass
 class Uploads:
     """Everything uploaded this session: one resume and up to 5 job posts.
 
-    `filler` fills the forms (core.forms) and `matcher` matches skills (core.match).
-    Tests swap in fakes for both.
+    `filler` fills the forms (core.forms), `matcher` matches skills (core.match), and
+    `embedder` embeds resume pieces (core.search). Tests swap in fakes, plain or async.
+    Files are taken in by `offer`, which runs the upload pipeline (core/pipeline.py, V10).
     """
 
     resume: KeptFile | None = None
@@ -184,6 +193,7 @@ class Uploads:
     unsure: list[Unsure] = field(default_factory=list)  # waiting on QUESTION[box]
     filler: Any = forms
     matcher: Any = match
+    embedder: Any = None  # None: core.search.embed_async
     # Saved match results, per (resume id, job id). Scores are worked out from these, so the
     # same saved results always give the same score and re-scoring never calls GPT.
     matches: dict[tuple[str, str], list[SkillMatch]] = field(default_factory=dict)
@@ -192,6 +202,10 @@ class Uploads:
     # Files that failed on our side (OpenAI down, timeout, server error) since the screen last
     # looked. Their upload slots are given back (V9, decision 0009).
     our_failures: int = 0
+    # V10: forms already filled this session, by file id. A file uploaded again after removal
+    # reuses its form instead of calling the model again.
+    forms: dict[str, Any] = field(default_factory=dict)
+    failed: list[Failed] = field(default_factory=list)  # forms that failed: shown with Retry
 
     def _all_ids(self) -> dict[str, str]:
         """id → what to call it in a "same file as" message."""
@@ -202,54 +216,116 @@ class Uploads:
                 ids[f.id] = "your resume"
         return ids
 
-    def _process(self, box: Box, upload: Upload) -> Step:
-        """Read, word check, fill the form with GPT, then decide what to do with the file."""
-        error = check_file(upload.name, len(upload.data)) or check_real_type(
-            upload.name, upload.data
+    # ---------- Taking files in (V10: all at once) ----------
+
+    def offer(self, resume: Upload | None = None, jobs: list[Upload] | None = None) -> "Report":
+        """Take a resume and/or a batch of job posts in one go.
+
+        Code checks run first for every file. Then the forms, the resume's search pieces and
+        the matches run at the same time (core/pipeline.py). Too many job posts → the whole
+        batch is refused unread.
+        """
+        from core import pipeline
+
+        jobs = list(jobs or [])
+        report = pipeline.Report()
+        offered = [u.id for u in ([resume] if resume else []) + jobs]
+        self.failed = [f for f in self.failed if f.upload.id not in offered]  # a retry
+        blocked = check_job_count(self.job_slots_used(), len(jobs)) if jobs else None
+        if blocked:
+            report.blocked = blocked
+            return report
+
+        ids = self._all_ids()
+        resume_checked = None
+        if resume is not None:
+            same = ids.get(resume.id)
+            if same and same != "your resume":
+                report.resume.append(f"{resume.name} is the same file as {same}.")
+            elif not same:
+                got = pipeline.check(self, "resume", resume)
+                if isinstance(got, pipeline.Outcome):
+                    report.resume.append(got.message)
+                else:
+                    resume_checked = got
+                    ids[resume.id] = "your resume"
+        job_checked = []
+        for upload in jobs:
+            same = ids.get(upload.id)
+            if same:
+                copy = f"{upload.name} is the same file as {same}, so it was removed."
+                report.skipped.append(copy)
+                continue
+            got = pipeline.check(self, "jobs", upload)
+            if isinstance(got, pipeline.Outcome):
+                (report.errors if got.kind == "error" else report.skipped).append(got.message)
+                continue
+            ids[upload.id] = upload.name
+            job_checked.append(got)
+
+        if resume_checked is None and not job_checked:
+            return report
+        models = pipeline.models_for(self)
+        resume_out, job_outs = asyncio.run(
+            pipeline.run(self, resume_checked, job_checked, models)
         )
-        if error:
-            return "error", error
-        result = read_file(upload.name, upload.data)
-        if not result.ok:
-            return "error", f"{upload.name}: {result.error}"
-        too_long = check_words(box, upload.name, result.text)
-        if too_long:
-            return "error", too_long  # before any model call
-        word = word_check(result.text).verdict
-        if word_says_wrong_box(box, word):
-            return "removed", wrong_box_message(box, upload.name)  # no GPT call needed
-        fill = self.filler.fill_resume if box == "resume" else self.filler.fill_job
-        try:
-            form = fill(result.text)
-        except FormError as e:
-            if e.ours:
+        self._apply(resume_out, job_outs, report)
+        return report
+
+    def _apply(self, resume_out, job_outs, report) -> None:
+        """Keep, ask about, or set aside each file, in upload order (so labels follow it)."""
+        if resume_out is not None:
+            if resume_out.kind == "keep":
+                self._take_resume(resume_out.kept)
+            elif resume_out.kind == "ask":
+                self.unsure.append(Unsure("resume", resume_out.kept))
+            else:
+                report.resume.append(resume_out.message)
+                self._forget_resume(resume_out.upload.id)
+                self._set_aside(resume_out)
+        for out in job_outs:
+            if out.kind == "keep":
+                self._add_job(out.kept)
+            elif out.kind == "ask":
+                self.unsure.append(Unsure("jobs", out.kept))
+            elif out.kind == "removed":
+                report.skipped.append(out.message)
+            else:
+                report.errors.append(out.message)
+                self._set_aside(out)
+
+    def _set_aside(self, out) -> None:
+        if out.kind == "failed":
+            self.failed.append(Failed(out.box, out.upload, out.message))
+            if out.ours:
                 self.our_failures += 1
-            return "error", f"{upload.name}: {e}"
-        kept = KeptFile(upload.name, upload.id, result.text, form)
-        outcome = decide(box, word, form.document_type)
-        if outcome == "wrong_box":
-            return "removed", wrong_box_message(box, upload.name)
-        if outcome == "neither":
-            return "removed", neither_message(upload.name)
-        return outcome, kept
+
+    def _forget_resume(self, resume_id: str) -> None:
+        """A resume that isn't kept: drop its matches and its search pieces."""
+        self.matches = {k: v for k, v in self.matches.items() if k[0] != resume_id}
+        self.match_errors = {k: v for k, v in self.match_errors.items() if k[0] != resume_id}
+        search.drop(self.session_id, resume_id)
+
+    def retry_failed(self, file_id: str) -> "Report":
+        """Retry a file whose form failed."""
+        found = next((f for f in self.failed if f.upload.id == file_id), None)
+        if found is None:
+            from core.pipeline import Report
+
+            return Report()
+        if found.box == "resume":
+            return self.offer(resume=found.upload)
+        return self.offer(jobs=[found.upload])
+
+    def drop_failed(self, file_id: str) -> None:
+        self.failed = [f for f in self.failed if f.upload.id != file_id]
 
     # ---------- Resume box ----------
 
     def offer_resume(self, upload: Upload) -> str | None:
         """Take a file from the resume box. Returns a message for the user, or None."""
-        same = self._all_ids().get(upload.id)
-        if same == "your resume":
-            return None  # already have it
-        if same:
-            return f"{upload.name} is the same file as {same}."
-        kind, value = self._process("resume", upload)
-        if kind in ("error", "removed"):
-            return value
-        if kind == "ask":
-            self.unsure.append(Unsure("resume", value))
-        else:
-            self._take_resume(value)
-        return None
+        report = self.offer(resume=upload)
+        return report.resume[0] if report.resume else None
 
     def _take_resume(self, kept: KeptFile) -> None:
         if self.resume is None:
@@ -259,42 +335,33 @@ class Uploads:
 
     def replace_resume(self) -> None:
         if self.pending_resume:
+            old = self.resume
             self.resume, self.pending_resume = self.pending_resume, None
+            if old is not None:
+                self._forget_resume(old.id)
 
     def keep_current_resume(self) -> None:
+        if self.pending_resume:
+            self._forget_resume(self.pending_resume.id)
         self.pending_resume = None
 
     def remove_resume(self) -> None:
+        for f in (self.resume, self.pending_resume):
+            if f is not None:
+                self._forget_resume(f.id)
         self.resume = self.pending_resume = None
 
     # ---------- Job posts box ----------
 
     def job_slots_used(self) -> int:
-        return len(self.jobs) + sum(u.box == "jobs" for u in self.unsure)
+        """Kept, waiting on a question, or waiting on Retry: each holds a job post slot."""
+        waiting = sum(u.box == "jobs" for u in self.unsure)
+        return len(self.jobs) + waiting + sum(f.box == "jobs" for f in self.failed)
 
     def offer_jobs(self, uploads: list[Upload]) -> JobResult:
         """Take a batch from the job posts box. Too many → the whole batch is refused unread."""
-        blocked = check_job_count(self.job_slots_used(), len(uploads))
-        if blocked:
-            return JobResult(blocked=blocked)
-
-        errors: list[str] = []
-        skipped: list[str] = []
-        for upload in uploads:
-            same = self._all_ids().get(upload.id)
-            if same:
-                skipped.append(f"{upload.name} is the same file as {same}, so it was removed.")
-                continue
-            kind, value = self._process("jobs", upload)
-            if kind == "error":
-                errors.append(value)
-            elif kind == "removed":
-                skipped.append(value)
-            elif kind == "ask":
-                self.unsure.append(Unsure("jobs", value))
-            else:
-                self._add_job(value)
-        return JobResult(errors=errors, skipped=skipped)
+        report = self.offer(jobs=uploads)
+        return JobResult(blocked=report.blocked, errors=report.errors, skipped=report.skipped)
 
     def _add_job(self, kept: KeptFile) -> None:
         """Keep a job post under a fixed label. A repeated label gets " (2)", " (3)" in upload
@@ -345,7 +412,9 @@ class Uploads:
 
     def reject_unsure(self, file_id: str) -> None:
         """No: remove it."""
-        self._pop_unsure(file_id)
+        found = self._pop_unsure(file_id)
+        if found and found.box == "resume":
+            self._forget_resume(found.file.id)
 
     # ---------- Fit: match and score (V3) ----------
 
@@ -362,16 +431,22 @@ class Uploads:
         return [j for j in self.jobs if (self.resume.id, j.id) not in done]
 
     def run_matches(self) -> None:
-        """Match every job post that needs it: one GPT call each. Old results are dropped."""
-        live = set(self._pairs())
-        self.matches = {k: v for k, v in self.matches.items() if k in live}
-        self.match_errors = {k: v for k, v in self.match_errors.items() if k in live}
-        for job in self.to_match():
-            pair = (self.resume.id, job.id)
-            try:
-                self.matches[pair] = self.matcher.match_job(self.resume.text, job.form)
-            except FormError as e:
-                self.match_errors[pair] = str(e)
+        """Match every job post that still needs it, all at once (V10). Results for resumes and
+        jobs that are gone are dropped; a resume waiting on a question keeps its results."""
+        from core import pipeline
+
+        waiting = {f.id for f in (self.pending_resume,) if f}
+        waiting |= {u.file.id for u in self.unsure if u.box == "resume"}
+        job_ids = {j.id for j in self.jobs}
+        live_resumes = waiting | ({self.resume.id} if self.resume else set())
+
+        def live(k: tuple[str, str]) -> bool:
+            return k[0] in live_resumes and k[1] in job_ids
+
+        self.matches = {k: v for k, v in self.matches.items() if live(k)}
+        self.match_errors = {k: v for k, v in self.match_errors.items() if live(k)}
+        if self.to_match():
+            asyncio.run(pipeline.match_missing(self, pipeline.models_for(self)))
 
     def retry_match(self, job_id: str) -> None:
         if self.resume:

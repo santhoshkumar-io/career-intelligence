@@ -45,6 +45,14 @@ def fill_job(text: str, client: Any = None) -> JobForm:
     return ask("fill_job", wrap(text), JobForm, client)
 
 
+async def fill_resume_async(text: str, client: Any = None) -> ResumeForm:
+    return await ask_async("fill_resume", wrap(text), ResumeForm, client)
+
+
+async def fill_job_async(text: str, client: Any = None) -> JobForm:
+    return await ask_async("fill_job", wrap(text), JobForm, client)
+
+
 # Chat (V4): earlier messages, the new question, and the facts the app found.
 CHAT_START, CHAT_END = "<<<CHAT_START>>>", "<<<CHAT_END>>>"
 QUESTION_START, QUESTION_END = "<<<QUESTION_START>>>", "<<<QUESTION_END>>>"
@@ -76,6 +84,38 @@ def wrap(text: str, start: str = START, end: str = END) -> str:
     return f"{start}\n{text}\n{end}"
 
 
+BAD_SHAPE_ERRORS = (
+    ValidationError,
+    ValueError,
+    openai.LengthFinishReasonError,
+    openai.ContentFilterFinishReasonError,
+)
+
+
+def _plain(e: openai.OpenAIError) -> FormError:
+    """An SDK error (after the SDK's own retries) as a message the screen can show."""
+    if isinstance(e, openai.AuthenticationError):
+        return FormError(BAD_KEY, ours=True)
+    if isinstance(e, openai.RateLimitError):
+        return FormError("OpenAI is busy or the account is out of credit. Try again.", ours=True)
+    if isinstance(e, openai.APIConnectionError):  # includes timeouts
+        return FormError("Couldn't reach OpenAI. Check the internet connection.", ours=True)
+    return FormError("OpenAI returned an error. Try again in a moment.", ours=True)
+
+
+def _request(
+    prompt_name: str, data: str, form: type[BaseModel], model: str, effort: str | None
+) -> dict[str, Any]:
+    extra: dict[str, Any] = {"reasoning": {"effort": effort}} if effort else {}
+    return {
+        "model": model,
+        "instructions": load(prompt_name),  # fixed text first, so prompt caching can work
+        "input": data,
+        "text_format": form,
+        **extra,
+    }
+
+
 def ask(
     prompt_name: str,
     data: str,
@@ -100,42 +140,52 @@ def ask(
             client = llm.client(kind)
         except llm.NoKey as e:
             raise FormError(NO_KEY, ours=True) from e
-
-    extra: dict[str, Any] = {"reasoning": {"effort": effort}} if effort else {}
-    instructions = load(prompt_name)  # fixed text first, so OpenAI's prompt cache can work
+    request = _request(prompt_name, data, form, model, effort)
     for _ in range(TRIES):
         usage.count_call()
         try:
-            reply = client.responses.parse(
-                model=model,
-                instructions=instructions,
-                input=data,
-                text_format=form,
-                **extra,
-            )
+            reply = client.responses.parse(**request)
             usage.record(reply, model)
-        except (
-            ValidationError,
-            ValueError,
-            openai.LengthFinishReasonError,
-            openai.ContentFilterFinishReasonError,
-        ):
+        except BAD_SHAPE_ERRORS:
             continue  # bad shape → try again
-        except openai.AuthenticationError as e:
-            raise FormError(BAD_KEY, ours=True) from e
-        except openai.RateLimitError as e:
-            raise FormError(
-                "OpenAI is busy or the account is out of credit. Try again.", ours=True
-            ) from e
-        except (openai.APIConnectionError, openai.APITimeoutError) as e:
-            raise FormError(
-                "Couldn't reach OpenAI. Check the internet connection.", ours=True
-            ) from e
-        except openai.APIError as e:
-            raise FormError("OpenAI returned an error. Try again in a moment.", ours=True) from e
-
+        except openai.OpenAIError as e:
+            raise _plain(e) from e
         parsed = getattr(reply, "output_parsed", None)
         if isinstance(parsed, form):
             return parsed
         # None means a refusal or an empty reply: also a bad shape.
+    raise FormError(bad_shape)
+
+
+async def ask_async(
+    prompt_name: str,
+    data: str,
+    form: type[Form],
+    client: Any = None,
+    bad_shape: str = BAD_SHAPE,
+    *,
+    model: str | None = None,
+    kind: llm.Kind = "upload",
+    effort: str | None = None,
+) -> Form:
+    """`ask`, on the async client (V10: the upload runs its calls at the same time)."""
+    model = model or config.MODEL
+    if client is None:
+        try:
+            client = llm.async_client(kind)
+        except llm.NoKey as e:
+            raise FormError(NO_KEY, ours=True) from e
+    request = _request(prompt_name, data, form, model, effort)
+    for _ in range(TRIES):
+        usage.count_call()
+        try:
+            reply = await client.responses.parse(**request)
+            usage.record(reply, model)
+        except BAD_SHAPE_ERRORS:
+            continue
+        except openai.OpenAIError as e:
+            raise _plain(e) from e
+        parsed = getattr(reply, "output_parsed", None)
+        if isinstance(parsed, form):
+            return parsed
     raise FormError(bad_shape)

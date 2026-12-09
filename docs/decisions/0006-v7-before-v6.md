@@ -1,6 +1,6 @@
 # 0006: Build V7 (vector search) before V6 (hand-in)
 
-**Status:** decided, 2026-12-08.
+**Status:** decided, 2026-12-08. **Updated 2026-12-09:** the order is now V5 → V7 → V8–V13 → V6 (see `docs/product-plan.md`). The vectors are now embedded at upload and kept per browser tab, swept after an hour idle (decisions 0008, 0010).
 
 **Decided:**
 1. **The order is now V5 → V7 → V6.** The V6 work done so far (the README draft, `samples/`, `tests/make_samples.py` and the V6 note) was reverted, and V6 will be done again after V7, so the hand-in describes the finished app, vector search included.

@@ -49,7 +49,7 @@ def test_five_job_posts_allowed_six_blocked():
 
 def test_six_job_posts_are_not_read_or_kept():
     up = Uploads(filler=FakeFiller())
-    with patch("core.upload.read_file") as reader:
+    with patch("core.pipeline.read_file") as reader:
         result = up.offer_jobs([job(f"j{i}.txt", i) for i in range(6)])
     assert result.blocked.startswith("Up to 5 job posts")
     reader.assert_not_called()
@@ -269,16 +269,27 @@ def test_new_job_post_matches_only_that_one():
     assert matcher.calls == 3
 
 
-def test_replaced_resume_is_matched_again():
+def test_a_new_resume_is_matched_at_upload_before_replace_is_answered():
+    """V10: the kept jobs are matched against the new resume straight away, from its text."""
     matcher = FakeMatcher()
     up = ready(matcher)
     up.run_matches()
     up.offer_resume(CV2)
+    assert matcher.calls == 4  # 2 for the first resume, 2 for the new one, already
     up.replace_resume()
-    assert len(up.to_match()) == 2
-    up.run_matches()
-    assert matcher.calls == 4
+    assert up.to_match() == []
     assert all(k[0] == up.resume.id for k in up.matches)  # old resume's results dropped
+
+
+def test_keeping_the_current_resume_drops_the_new_ones_matches():
+    matcher = FakeMatcher()
+    up = ready(matcher)
+    up.run_matches()
+    up.offer_resume(CV2)
+    new_id = up.pending_resume.id
+    up.keep_current_resume()
+    assert not any(k[0] == new_id for k in up.matches)
+    assert up.to_match() == [] and matcher.calls == 4
 
 
 def test_removed_job_drops_out_of_the_fit():

@@ -1,0 +1,20 @@
+DevOps Engineer – Hyderabad
+About the role
+We are looking for a DevOps engineer to run our cloud platform.
+
+Responsibilities
+- Build and maintain CI/CD pipelines
+- Run services on AWS with Terraform
+- Keep the platform monitored and on call
+
+Requirements
+- 2+ years of experience in DevOps or SRE
+- AWS and Terraform
+- Docker and Kubernetes
+- Linux and shell scripting
+
+Nice to have
+- Prometheus and Grafana
+- Python
+
+Benefits: health cover, learning budget. How to apply: jobs@example.com
