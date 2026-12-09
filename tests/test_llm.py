@@ -67,8 +67,8 @@ def timeout(request):
 
 
 def test_the_sorter_uses_the_router_model_with_no_reasoning():
-    client = FakeClient([QuestionSort(question_type="experience", job_number=None)])
-    sort_question("Do I know SQL?", "", 1, client)
+    client = FakeClient([QuestionSort(question_type="experience", job_label=None)])
+    sort_question("Do I know SQL?", "", "", client)
     sent = client.calls[0]
     assert sent["model"] == config.ROUTER_MODEL
     assert sent["reasoning"] == {"effort": config.ROUTER_EFFORT}
@@ -102,7 +102,7 @@ def test_the_models_can_be_set_from_the_environment(monkeypatch):
 
 
 def test_the_router_input_is_small_and_ends_with_the_question():
-    client = FakeClient([QuestionSort(question_type="experience", job_number=None)])
+    client = FakeClient([QuestionSort(question_type="experience", job_label=None)])
     chat = Chat()
     for i in range(10):
         chat.messages.append(Message("user", f"q{i} " + "word " * 200))
@@ -110,7 +110,7 @@ def test_the_router_input_is_small_and_ends_with_the_question():
     lines = history.splitlines()
     assert len(lines) == HISTORY
     assert all(len(line) <= len("assistant: ") + SORT_CHARS for line in lines)
-    sort_question("Which job fits best?", history, 2, client)
+    sort_question("Which job fits best?", history, "", client)
     data = client.calls[0]["input"]
     assert data.rstrip().endswith("Which job fits best?\n<<<QUESTION_END>>>")
     assert len(data) < (SORT_CHARS + 20) * HISTORY + 500
@@ -135,7 +135,7 @@ def test_an_upload_call_that_times_out_is_retried_2_times(network):
 def test_a_chat_call_that_times_out_is_retried_1_time(network):
     network.answer = timeout
     with pytest.raises(FormError):
-        sort_question("Do I know SQL?", "", 1)
+        sort_question("Do I know SQL?", "", "")
     assert len(network.requests) == 1 + 1
 
 

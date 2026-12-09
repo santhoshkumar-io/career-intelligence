@@ -5,8 +5,9 @@ for experience and interview-prep questions (V7, decision 0001): instead of the 
 text, GPT gets the TOP pieces of the resume closest to the question (core/search.py). If the
 search can't run, the whole resume text is used, as before V7.
 
-Jobs are numbered in upload order: #1 is the first job post kept. The number never changes
-when scores change, so "Job #2" means the same job all through the chat.
+Jobs are known by their file-hash id and shown by a fixed label, such as "Backend Engineer at
+Acme" (V9, decision 0011). A label never changes while its job is kept, so an answer about a job
+still points at that job after another one is removed.
 """
 
 import json
@@ -31,8 +32,9 @@ NEED_JOB = {
     "interview_prep": "Add a job post to prepare for its interview.",
     "compare_jobs": "Add a job post to compare your fit.",
 }
-WHICH_JOB = 'Which job? Pick one in the job list above the chat, or say "Job #2".'
-NOT_MATCHED = "Job #{n} hasn't been matched yet. Press Retry on its score card, then ask again."
+WHICH_JOB = "Which job? Pick one in the job list above the chat, or name it in your question."
+NOT_MATCHED = "{label} hasn't been matched yet. Press Retry on its score card, then ask again."
+REMOVED = "That job post ({label}) was removed, so I can't answer about it."
 
 
 @dataclass
@@ -40,7 +42,8 @@ class Facts:
     """What find_facts returns. If `message` is set, the app shows it and asks GPT nothing."""
 
     question_type: QuestionType
-    job_number: int | None = None
+    job_id: str | None = None
+    job_label: str | None = None
     message: str | None = None
     text: str = ""  # the facts for GPT, already in their data markers
     has_resume: bool = False
@@ -52,31 +55,27 @@ class Facts:
     table: list[dict[str, Any]] = field(default_factory=list)
 
 
-# ---------- Job numbers and names ----------
+# ---------- Job names ----------
 
 
-def job_title(job: KeptFile) -> str:
-    form = job.form
-    title = (form.title if isinstance(form, JobForm) and form.title else None) or job.name
-    if isinstance(form, JobForm) and form.company:
-        title += f" at {form.company}"
-    return title
+def job_label(job: KeptFile) -> str:
+    """The fixed label the screen and chat use (core/upload.py sets it when the job is kept)."""
+    return job.label or job.name
 
 
-def job_number(uploads: Uploads, job_id: str) -> int:
-    """1-based, in upload order."""
-    return next(i for i, j in enumerate(uploads.jobs, 1) if j.id == job_id)
-
-
-def job_label(uploads: Uploads, job: KeptFile) -> str:
-    return f"#{job_number(uploads, job.id)} {job_title(job)}"
-
-
-def no_such_job(n: int, count: int) -> str:
+def no_such_job(name: str, count: int) -> str:
     if count == 0:
-        return f"There's no Job #{n}. You haven't added any job posts yet."
+        return f'There\'s no job post called "{name}". You haven\'t added any job posts yet.'
     posts = "1 job post" if count == 1 else f"{count} job posts"
-    return f"There's no Job #{n}. You have {posts}."
+    return f'There\'s no job post called "{name}". You have {posts}.'
+
+
+def removed_note(uploads: Uploads) -> str:
+    """The line put first in the history sent to the models when jobs have been removed."""
+    if not uploads.removed:
+        return ""
+    names = "; ".join(r.label for r in uploads.removed)
+    return f"These job posts were removed; do not use them: {names}."
 
 
 # ---------- Code-built answers ----------
@@ -90,7 +89,7 @@ def build_table(uploads: Uploads, today: date) -> list[dict[str, Any]]:
     """One row per job, best score first, read straight from the score cards."""
     rows = []
     for r in uploads.fit(today):
-        label = job_label(uploads, r.job)
+        label = job_label(r.job)
         if r.card is None:
             rows.append(
                 {
@@ -133,17 +132,17 @@ def _resume_part(resume: KeptFile, today: date) -> str:
     )
 
 
-def _job_part(uploads: Uploads, job: KeptFile) -> str:
+def _job_part(job: KeptFile) -> str:
     form = job.form
     data = form.model_dump(exclude={"document_type", "type_reason"}) if form else {}
-    return f"JOB #{job_number(uploads, job.id)} FORM (filled from the job post):\n" + json.dumps(
+    return f'JOB FORM FOR "{job_label(job)}" (filled from the job post):\n' + json.dumps(
         data, ensure_ascii=False, indent=1
     )
 
 
-def _match_part(uploads: Uploads, row: Fit) -> str:
-    n = job_number(uploads, row.job.id)
-    lines = [f"MATCH RESULTS FOR JOB #{n} (resume vs this job's skills):"]
+def _match_part(row: Fit) -> str:
+    n = f'"{job_label(row.job)}"'
+    lines = [f"MATCH RESULTS FOR {n} (resume vs this job's skills):"]
     for m in row.matches:
         kind = "must-have" if m.kind == "must" else "nice-to-have"
         proof = f' (proof: "{m.proof}")' if m.proof else ""
@@ -152,7 +151,7 @@ def _match_part(uploads: Uploads, row: Fit) -> str:
     if c:
         needed = c.years_needed if c.years_needed else "not stated"
         lines.append(
-            f"\nSCORE CARD FOR JOB #{n} (worked out by the app): total {c.total:g} / 100 = "
+            f"\nSCORE CARD FOR {n} (worked out by the app): total {c.total:g} / 100 = "
             f"must-have {c.must:g} / {MUST_POINTS} + nice-to-have {c.nice:g} / {NICE_POINTS} "
             f"+ years {c.years_points:g} / {YEARS_POINTS}. Your years: {c.your_years:g}; "
             f"years needed: {needed}."
@@ -174,19 +173,21 @@ def _table_part(table: list[dict[str, Any]]) -> str:
 
 def _query(question: str, job: KeptFile | None) -> str:
     """What to search with. For interview prep, the job's title and must-haves are added:
-    "How do I prepare for Job #1?" alone says little about which resume pieces matter."""
+    "How do I prepare for this job?" alone says little about which resume pieces matter."""
     form = job.form if job else None
     if not isinstance(form, JobForm):
         return question
-    return f"{question}\nJob: {job_title(job)}\nSkills: {', '.join(form.must_have)}"
+    return f"{question}\nJob: {job_label(job)}\nSkills: {', '.join(form.must_have)}"
 
 
-def _resume_text(resume: KeptFile, query: str | None, facts: Facts) -> tuple[str, str]:
+def _resume_text(
+    resume: KeptFile, session_id: str, query: str | None, facts: Facts
+) -> tuple[str, str]:
     """(a line for the facts, the resume text block): the closest pieces if the search runs,
     otherwise the whole text."""
     if query:
         try:
-            found = search.top_pieces(resume.id, resume.text, query)
+            found = search.top_pieces(session_id, resume.id, resume.text, query)
         except search.SearchError:
             found = []  # e.g. OpenAI unreachable: send the whole text, as before V7
         if found:
@@ -203,12 +204,13 @@ def _resume_text(resume: KeptFile, query: str | None, facts: Facts) -> tuple[str
 
 def find_facts(
     question_type: QuestionType,
-    number: int | None,
+    job_id: str | None,
     uploads: Uploads,
     today: date,
     question: str | None = None,
 ) -> Facts:
     """The saved data a question needs, or a fixed message if something is missing.
+    `job_id` is the job the question is about (the chat has already turned a label into an id);
     `question` is what the resume search uses (V7); without it the whole resume text is sent."""
     facts = Facts(
         question_type=question_type,
@@ -217,12 +219,14 @@ def find_facts(
     )
     resume, jobs = uploads.resume, uploads.jobs
 
-    if number is not None and not 1 <= number <= len(jobs):
-        facts.message = no_such_job(number, len(jobs))
+    job = uploads.job_by_id(job_id)
+    if job_id is not None and job is None:
+        facts.message = WHICH_JOB  # the picked job is gone: ask again
         return facts
-    if number is None and len(jobs) == 1 and question_type != "compare_jobs":
-        number = 1  # only one job: that's the one
-    facts.job_number = number
+    if job is None and len(jobs) == 1 and question_type != "compare_jobs":
+        job = jobs[0]  # only one job: that's the one
+    if job is not None:
+        facts.job_id, facts.job_label = job.id, job_label(job)
 
     if not resume and question_type in NEED_RESUME:
         facts.message = NEED_RESUME[question_type]
@@ -238,30 +242,29 @@ def find_facts(
     if question_type == "compare_jobs":
         facts.table = build_table(uploads, today)
         parts.append(_table_part(facts.table))
-    elif question_type in ("skill_gaps", "interview_prep") and number is None:
+    elif question_type in ("skill_gaps", "interview_prep") and job is None:
         facts.message = WHICH_JOB
         return facts
 
-    if number is not None and question_type != "compare_jobs":
-        job = jobs[number - 1]
-        parts.append(_job_part(uploads, job))
+    if job is not None and question_type != "compare_jobs":
+        parts.append(_job_part(job))
         if resume:
             row = _rows_by_id(uploads, today)[job.id]
             if row.card is None:
                 if question_type == "skill_gaps":
-                    facts.message = NOT_MATCHED.format(n=number)
+                    facts.message = NOT_MATCHED.format(label=job_label(job))
                     return facts
             else:
-                parts.append(_match_part(uploads, row))
+                parts.append(_match_part(row))
                 if question_type == "skill_gaps":
                     facts.missing = list(row.card.missing)
                     facts.partly = list(row.card.partly)
 
     resume_block = ""
     if resume and question_type in ("experience", "interview_prep"):
-        prep_job = jobs[number - 1] if question_type == "interview_prep" and number else None
+        prep_job = job if question_type == "interview_prep" else None
         query = _query(question, prep_job) if question else None
-        note, resume_block = _resume_text(resume, query, facts)  # proof lines must quote this
+        note, resume_block = _resume_text(resume, uploads.session_id, query, facts)
         if note:
             parts.append(note)
     text = wrap("\n\n".join(parts), FACTS_START, FACTS_END)

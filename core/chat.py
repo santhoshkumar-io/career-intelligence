@@ -10,8 +10,18 @@ from typing import Any, Literal
 
 from core import answer as answer_step
 from core import config, usage
-from core.facts import find_facts
-from core.forms import CHAT_END, CHAT_START, QUESTION_END, QUESTION_START, FormError, ask, wrap
+from core.facts import REMOVED, find_facts, job_label, no_such_job, removed_note
+from core.forms import (
+    CHAT_END,
+    CHAT_START,
+    JOBS_END,
+    JOBS_START,
+    QUESTION_END,
+    QUESTION_START,
+    FormError,
+    ask,
+    wrap,
+)
 from core.log import log_question
 from core.models import Answer, QuestionSort
 from core.upload import Uploads
@@ -25,16 +35,27 @@ OFF_TOPIC = (
 )
 
 
-def sort_question(question: str, history: str, job_count: int, client: Any = None) -> QuestionSort:
+def job_lists(uploads: Uploads) -> str:
+    """The job posts the sorter may name: current ones numbered in upload order, then removed."""
+    lines = ["JOB POSTS (upload order):"]
+    lines += [f"{i}. {job_label(j)}" for i, j in enumerate(uploads.jobs, 1)] or ["(none)"]
+    if uploads.removed:
+        lines.append("REMOVED JOB POSTS:")
+        lines += [f"- {r.label}" for r in uploads.removed]
+    return "\n".join(lines)
+
+
+def sort_question(question: str, history: str, jobs: str, client: Any = None) -> QuestionSort:
     """One call to the small router model: what kind of question, and which job it names.
 
     Its input is kept small: the fixed instructions (sent as `instructions`), then the short
-    history (the last HISTORY messages, each cut to SORT_CHARS), then the question last.
+    history (the last HISTORY messages, each cut to SORT_CHARS), the job lists, and the
+    question last. Job names are data from uploaded files, so they sit inside markers too.
     """
     data = "\n\n".join(
         [
             wrap(history or "(none)", CHAT_START, CHAT_END),
-            f"Number of job posts uploaded: {job_count}",
+            wrap(jobs, JOBS_START, JOBS_END),
             wrap(question, QUESTION_START, QUESTION_END),
         ]
     )
@@ -50,11 +71,17 @@ def sort_question(question: str, history: str, job_count: int, client: Any = Non
     )
 
 
+def _names_in(question: str, labels: list[str]) -> list[str]:
+    low = " ".join(question.split()).casefold()
+    return [label for label in labels if " ".join(label.split()).casefold() in low]
+
+
 @dataclass
 class Message:
     role: Literal["user", "assistant"]
     text: str
     answer: Answer | None = None
+    note: bool = False  # a note from the app ("X was removed."), not part of the history
 
 
 @dataclass
@@ -65,51 +92,93 @@ class Chat:
     sorter: Any = sort_question
     answerer: Any = answer_step.answer
     resume_id: str | None = None
+    job_ids: list[str] = field(default_factory=list)  # the jobs the chat last saw
 
-    def history(self) -> str:
-        last = self.messages[-HISTORY:]
-        return "\n".join(f"{m.role}: {m.text}" for m in last)
+    def _last(self) -> list[Message]:
+        return [m for m in self.messages if not m.note][-HISTORY:]
 
-    def short_history(self) -> str:
+    def history(self, uploads: Uploads | None = None) -> str:
+        """The last HISTORY messages. When jobs were removed, a line saying so comes first."""
+        lines = [f"{m.role}: {m.text}" for m in self._last()]
+        note = removed_note(uploads) if uploads else ""
+        return "\n".join([note, *lines] if note else lines)
+
+    def short_history(self, uploads: Uploads | None = None) -> str:
         """For the sorter: one line per message, each cut to SORT_CHARS characters."""
-        last = self.messages[-HISTORY:]
-        return "\n".join(f"{m.role}: {' '.join(m.text.split())[:SORT_CHARS]}" for m in last)
+        lines = [f"{m.role}: {' '.join(m.text.split())[:SORT_CHARS]}" for m in self._last()]
+        note = removed_note(uploads) if uploads else ""
+        return "\n".join([note, *lines] if note else lines)
 
     def sync(self, uploads: Uploads) -> None:
-        """A replaced or removed resume clears the chat: old answers were about another one."""
+        """Keep the chat in step with the files (V9):
+        - a new or removed resume clears the chat: old answers were about another one;
+        - an added job post keeps it;
+        - a removed job post keeps it, with a note saying so."""
         current = uploads.resume.id if uploads.resume else None
         if self.resume_id is not None and current != self.resume_id:
             self.messages = []
         self.resume_id = current
+        now = [j.id for j in uploads.jobs]
+        gone = [i for i in self.job_ids if i not in now]
+        for r in uploads.removed:
+            if r.id in gone and self.messages:
+                self.messages.append(Message("assistant", f"{r.label} was removed.", note=True))
+        self.job_ids = now
 
-    def reply(self, question: str, picked: int | None, uploads: Uploads, today: date) -> Answer:
-        """Work out the answer. Never raises: errors come back as a plain reply."""
-        history = self.history()
+    def _which_job(self, question: str, label: str | None, uploads: Uploads) -> Answer | str | None:
+        """The job id the question is about, a fixed reply, or None (no job named)."""
+        if label is None:
+            return None
+        job = uploads.job_by_label(label)
+        if job is not None:
+            return job.id
+        gone = uploads.removed_by_label(label)
+        if gone is not None:
+            return Answer(answer=REMOVED.format(label=gone.label))
+        return Answer(answer=no_such_job(label, len(uploads.jobs)))
+
+    def reply(self, question: str, picked: str | None, uploads: Uploads, today: date) -> Answer:
+        """Work out the answer. Never raises: errors come back as a plain reply.
+        `picked` is the job id chosen in the picker, or None for "Compare all"."""
+        # A question naming a removed job (and no current one) is answered by code, with no
+        # model call at all.
+        named_gone = _names_in(question, [r.label for r in uploads.removed])
+        if named_gone and not _names_in(question, [j.label for j in uploads.jobs]):
+            return Answer(answer=REMOVED.format(label=named_gone[-1]))
+
         try:
-            sort = self.sorter(question, self.short_history(), len(uploads.jobs))
+            sort = self.sorter(question, self.short_history(uploads), job_lists(uploads))
         except FormError as e:
             return Answer(answer=str(e), error=str(e))
         if sort.question_type == "off_topic":
             return Answer(answer=OFF_TOPIC, question_type="off_topic")
 
         # The job named in the question wins; otherwise the job picker decides.
-        number = sort.job_number if sort.job_number is not None else picked
-        facts = find_facts(sort.question_type, number, uploads, today, question)
+        found = self._which_job(question, sort.job_label, uploads)
+        if isinstance(found, Answer):
+            found.question_type = sort.question_type
+            return found
+        job_id = found if found is not None else picked
+        facts = find_facts(sort.question_type, job_id, uploads, today, question)
         if facts.message:
             return Answer(
-                answer=facts.message, question_type=sort.question_type, job_number=facts.job_number
+                answer=facts.message,
+                question_type=sort.question_type,
+                job_id=facts.job_id,
+                job_label=facts.job_label,
             )
         try:
-            return self.answerer(question, history, facts)
+            return self.answerer(question, self.history(uploads), facts)
         except FormError as e:
             return Answer(
                 answer=str(e),
                 question_type=sort.question_type,
-                job_number=facts.job_number,
+                job_id=facts.job_id,
+                job_label=facts.job_label,
                 error=str(e),
             )
 
-    def ask(self, question: str, picked: int | None, uploads: Uploads, today: date) -> None:
+    def ask(self, question: str, picked: str | None, uploads: Uploads, today: date) -> None:
         """Answer, save both messages, and write one log line (V5)."""
         question = question.strip()
         if not question:
@@ -119,7 +188,7 @@ class Chat:
             got = self.reply(question, picked, uploads, today)
         log_question(
             question_type=got.question_type,
-            job_number=got.job_number,
+            job_id=got.job_id[:12] if got.job_id else None,
             gpt_calls=used.calls,
             input_tokens=used.input_tokens,
             output_tokens=used.output_tokens,

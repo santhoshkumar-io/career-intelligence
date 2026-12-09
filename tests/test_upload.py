@@ -99,7 +99,7 @@ def test_a_different_resume_in_job_box_is_removed():
 
 def test_unreadable_job_post_is_an_error():
     up = Uploads(filler=FakeFiller())
-    result = up.offer_jobs([Upload("scan.pdf", b"not a pdf")])
+    result = up.offer_jobs([Upload("scan.pdf", b"%PDF-1.4 damaged")])
     assert result.errors[0].startswith("scan.pdf: Can't read this file")
     assert up.jobs == []
 
@@ -147,7 +147,7 @@ def test_second_resume_no_keeps_current():
 def test_unreadable_second_resume_does_not_ask():
     up = Uploads(filler=FakeFiller())
     up.offer_resume(CV1)
-    error = up.offer_resume(Upload("scan.pdf", b"not a pdf"))
+    error = up.offer_resume(Upload("scan.pdf", b"%PDF-1.4 damaged"))
     assert error.startswith("scan.pdf: Can't read this file")
     assert up.pending_resume is None and up.resume.name == "cv1.txt"
 

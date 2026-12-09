@@ -25,7 +25,16 @@ Form = TypeVar("Form", bound=BaseModel)
 
 
 class FormError(Exception):
-    """A message the screen can show as it is."""
+    """A message the screen can show as it is.
+
+    `ours` is True when the failure was on our side, not the file's: no key, a refused key,
+    OpenAI unreachable or busy, a timeout after retries, a server error. Such a file doesn't
+    use up an upload slot (V9, decision 0009). A badly shaped reply is not ours.
+    """
+
+    def __init__(self, message: str, ours: bool = False):
+        super().__init__(message)
+        self.ours = ours
 
 
 def fill_resume(text: str, client: Any = None) -> ResumeForm:
@@ -40,6 +49,7 @@ def fill_job(text: str, client: Any = None) -> JobForm:
 CHAT_START, CHAT_END = "<<<CHAT_START>>>", "<<<CHAT_END>>>"
 QUESTION_START, QUESTION_END = "<<<QUESTION_START>>>", "<<<QUESTION_END>>>"
 FACTS_START, FACTS_END = "<<<FACTS_START>>>", "<<<FACTS_END>>>"
+JOBS_START, JOBS_END = "<<<JOBS_START>>>", "<<<JOBS_END>>>"  # V9: job names for the sorter
 
 # Every marker any prompt uses. All are removed from wrapped text before wrapping.
 MARKERS: list[str] = [
@@ -53,6 +63,8 @@ MARKERS: list[str] = [
     QUESTION_END,
     FACTS_START,
     FACTS_END,
+    JOBS_START,
+    JOBS_END,
 ]
 
 
@@ -87,7 +99,7 @@ def ask(
         try:
             client = llm.client(kind)
         except llm.NoKey as e:
-            raise FormError(NO_KEY) from e
+            raise FormError(NO_KEY, ours=True) from e
 
     extra: dict[str, Any] = {"reasoning": {"effort": effort}} if effort else {}
     instructions = load(prompt_name)  # fixed text first, so OpenAI's prompt cache can work
@@ -110,13 +122,17 @@ def ask(
         ):
             continue  # bad shape → try again
         except openai.AuthenticationError as e:
-            raise FormError(BAD_KEY) from e
+            raise FormError(BAD_KEY, ours=True) from e
         except openai.RateLimitError as e:
-            raise FormError("OpenAI is busy or the account is out of credit. Try again.") from e
+            raise FormError(
+                "OpenAI is busy or the account is out of credit. Try again.", ours=True
+            ) from e
         except (openai.APIConnectionError, openai.APITimeoutError) as e:
-            raise FormError("Couldn't reach OpenAI. Check the internet connection.") from e
+            raise FormError(
+                "Couldn't reach OpenAI. Check the internet connection.", ours=True
+            ) from e
         except openai.APIError as e:
-            raise FormError("OpenAI returned an error. Try again in a moment.") from e
+            raise FormError("OpenAI returned an error. Try again in a moment.", ours=True) from e
 
         parsed = getattr(reply, "output_parsed", None)
         if isinstance(parsed, form):

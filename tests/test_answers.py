@@ -41,7 +41,8 @@ def test_the_right_piece_is_in_the_top_3_for_at_least_4_of_5_open_questions(up):
     """V7 exit check. Real embeddings, the same search the chat uses."""
     hits = 0
     for q in OPEN:
-        top = [p.label for p in search.top_pieces(up.resume.id, up.resume.text, q["question"])]
+        found = search.top_pieces(up.session_id, up.resume.id, up.resume.text, q["question"])
+        top = [p.label for p in found]
         hit = any(q["piece"] in label for label in top)
         hits += hit
         print(f"\n[{q['id']}] {'HIT ' if hit else 'MISS'} want {q['piece']!r} | top 3: {top}")
@@ -49,11 +50,17 @@ def test_the_right_piece_is_in_the_top_3_for_at_least_4_of_5_open_questions(up):
     assert hits >= 4
 
 
+def job_id(up: Uploads, n: int | None) -> str | None:
+    """questions.yaml names jobs by upload order (1, 2, 3); the app knows them by id (V9)."""
+    return up.jobs[n - 1].id if n else None
+
+
 def ask(q: dict, up: Uploads) -> Answer:
     chat = Chat()
+    picked = job_id(up, q.get("picked"))
     for earlier in q.get("history", []):
-        chat.ask(earlier, q.get("picked"), up, TODAY)
-    chat.ask(q["question"], q.get("picked"), up, TODAY)
+        chat.ask(earlier, picked, up, TODAY)
+    chat.ask(q["question"], picked, up, TODAY)
     return chat.messages[-1].answer
 
 
@@ -64,7 +71,7 @@ def check(q: dict, got: Answer, up: Uploads) -> None:
     if "type" in q:
         assert got.question_type == q["type"], f"sorted as {got.question_type}"
     if "job" in q:
-        assert got.job_number == q["job"], f"answered about job {got.job_number}"
+        assert got.job_id == job_id(up, q["job"]), f"answered about {got.job_label}"
     if "not_found" in q:
         assert (got.answer == NOT_FOUND) == q["not_found"], got.answer
     if q.get("gaps_match_saved"):
@@ -87,5 +94,5 @@ def check(q: dict, got: Answer, up: Uploads) -> None:
 @pytest.mark.parametrize("q", QUESTIONS, ids=[q["id"] for q in QUESTIONS])
 def test_question(q, up):  # noqa: F811
     got = ask(q, up)
-    print(f"\n[{q['id']}] {got.question_type} job={got.job_number} | {got.answer[:160]}")
+    print(f"\n[{q['id']}] {got.question_type} job={got.job_label} | {got.answer[:160]}")
     check(q, got, up)

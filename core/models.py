@@ -111,8 +111,11 @@ class QuestionSort(BaseModel):
     """What GPT returns when it sorts a chat question."""
 
     question_type: QuestionType = Field(description="What kind of question this is")
-    job_number: int | None = Field(
-        description='The job number the question names ("Job #2" → 2), or null if none'
+    job_label: str | None = Field(
+        description=(
+            "The job post the question is about, copied exactly from the job lists given, "
+            "or written as the question names it if it's in neither list; null if none"
+        )
     )
 
 
@@ -144,5 +147,6 @@ class Answer(BaseModel):
     table: list[dict[str, Any]] = Field(default_factory=list)
     # V5: proof lines dropped because they weren't found in the resume (or proved nothing).
     not_checked: int = 0
-    job_number: int | None = None  # the job the answer is about, if any
+    job_id: str | None = None  # the job the answer is about, if any (V9: ids, not numbers)
+    job_label: str | None = None  # its fixed label, as shown on the screen
     error: str | None = None  # set when the reply is an error message from the app

@@ -1,13 +1,16 @@
 """Screen code only. All logic lives in core/."""
 
+import time
 from datetime import date
 
 import streamlit as st
 
+from core import limits, search
 from core.chat import Chat
 from core.facts import job_label
 from core.models import Answer, JobForm, ResumeForm
 from core.score import MUST_POINTS, NICE_POINTS, YEARS_POINTS
+from core.session import EXPIRED, Session
 from core.upload import (
     ALLOWED_TYPES,
     MAX_FILE_MB,
@@ -25,12 +28,43 @@ st.caption(
 )
 
 state = st.session_state
+now = time.time()
 state.setdefault("uploads", Uploads())
 state.setdefault("resume_box", 0)  # bump to empty the resume box
 state.setdefault("jobs_box", 0)  # bump to empty the job posts box
 state.setdefault("messages", [])  # (kind, text) from the last upload, shown once
 state.setdefault("chat", Chat())
+# V9: one session per tab. Everything the tab owns hangs off its id (decision 0008).
+state.setdefault("session", Session(last_active=now, id=state.uploads.session_id))
+
+if state.session.expired(now):
+    old_up, old_chat = state.uploads, state.chat
+    search.drop_session(state.session.id)
+    state.uploads = Uploads(filler=old_up.filler, matcher=old_up.matcher)
+    state.chat = Chat(sorter=old_chat.sorter, answerer=old_chat.answerer)
+    state.session = Session(last_active=now, id=state.uploads.session_id)
+    state.messages = [("warning", EXPIRED)]
+    state.unsent = None
+state.session.touch(now)
+search.touch(state.session.id, now)
 up: Uploads = state.uploads
+ip_key = limits.key_for(st.context.ip_address)
+
+
+def take_upload_slots(n: int) -> bool:
+    """V9 rate limit. Every file offered counts; the batch is refused unread if it won't fit."""
+    wait = limits.uploads.take(ip_key, n)
+    if wait is None:
+        return True
+    state.messages = [("error", limits.uploads_refused(wait))]
+    return False
+
+
+def give_back_failed_slots() -> None:
+    """A file that failed on our side (OpenAI down, timeout, server error) doesn't count."""
+    if up.our_failures:
+        limits.uploads.refund(ip_key, up.our_failures)
+        up.our_failures = 0
 
 
 def show_text(name: str, text: str) -> None:
@@ -92,9 +126,11 @@ resume_box = st.file_uploader(
     "Your resume", type=list(ALLOWED_TYPES), key=f"resume_{state.resume_box}"
 )
 if resume_box:
-    with st.spinner("Filling in details…"):
-        error = up.offer_resume(Upload(resume_box.name, resume_box.getvalue()))
-    state.messages = [("error", error)] if error else []
+    if take_upload_slots(1):
+        with st.spinner("Filling in details…"):
+            error = up.offer_resume(Upload(resume_box.name, resume_box.getvalue()))
+        give_back_failed_slots()
+        state.messages = [("error", error)] if error else []
     state.resume_box += 1
     st.rerun()
 
@@ -103,10 +139,15 @@ if resume_box:
 jobs_box = st.file_uploader(
     "Job posts", type=list(ALLOWED_TYPES), accept_multiple_files=True, key=f"jobs_{state.jobs_box}"
 )
+if jobs_box and not take_upload_slots(len(jobs_box)):
+    state.jobs_box += 1
+    st.rerun()
 if jobs_box:
     with st.spinner("Filling in details…"):
         result = up.offer_jobs([Upload(f.name, f.getvalue()) for f in jobs_box])
+    give_back_failed_slots()
     if result.blocked:
+        limits.uploads.refund(ip_key, len(jobs_box))  # nothing was read: nothing counts
         st.error(result.blocked)  # files stay in the box so the user can remove some
     else:
         state.messages = [("error", e) for e in result.errors] + [
@@ -152,7 +193,7 @@ VERDICT_LABEL = {"yes": "Yes", "partly": "Partly", "no": "No"}
 
 
 def show_card(row: Fit) -> None:
-    title = job_label(up, row.job)  # "#2 Software Engineer at Acme" (upload order)
+    title = job_label(row.job)  # "Software Engineer at Acme": fixed while the job is kept
     with st.container(border=True):
         if row.error:
             st.error(f"**{title}**: {row.error}")
@@ -233,21 +274,35 @@ else:
     st.subheader("Ask about your fit")
     picked = None
     if up.jobs:
+        labels = {j.id: job_label(j) for j in up.jobs}
         picked = st.selectbox(
             "Which job?",
-            [None, *range(1, len(up.jobs) + 1)],
-            format_func=lambda n: "Compare all" if n is None else job_label(up, up.jobs[n - 1]),
+            [None, *labels],
+            format_func=lambda i: "Compare all" if i is None else labels[i],
         )
     for m in chat.messages:
+        if m.note:
+            st.caption(m.text)
+            continue
         with st.chat_message(m.role):
             if m.answer:
                 show_answer(m.answer)
             else:
                 st.markdown(m.text)
+    if state.get("unsent"):
+        wait, unsent = state.unsent
+        st.error(limits.questions_refused(wait))
+        st.caption("Your question wasn't sent. Copy it from here to ask again later:")
+        st.code(unsent, language=None)
     question = st.chat_input("Ask about fit, skill gaps, experience or interview prep")
-    if question:
-        with st.spinner("Thinking…"):
-            chat.ask(question, picked, up, date.today())
+    if question and question.strip():
+        wait = limits.questions.take(ip_key)  # V9: checked before any work
+        if wait is not None:
+            state.unsent = (wait, question)
+        else:
+            state.unsent = None
+            with st.spinner("Thinking…"):
+                chat.ask(question, picked, up, date.today())
         st.rerun()
 
 # ---------- What the app has read ----------

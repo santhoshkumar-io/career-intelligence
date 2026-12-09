@@ -235,13 +235,14 @@ def test_chat_is_off_when_nothing_is_uploaded(at):
     assert "Upload your resume or a job post to start chatting." in [c.value for c in at.caption]
 
 
-def test_cards_show_their_upload_number():
+def test_cards_show_their_fixed_label():
     at = start(matcher=TwoScores())
     resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
     jobs_box(at).set_value([jd(1), jd(2)]).run()
     titles = [m.value for m in at.markdown if m.value.startswith("### ")]
-    # Job #2 scored best, so its card is first, but it keeps its number.
-    assert titles == ["### #2 Software Engineer at Acme", "### #1 Software Engineer at Acme"]
+    # The same title and company twice: the second gets " (2)". It scored best, so its card
+    # is first, but it keeps its label.
+    assert titles == ["### Software Engineer at Acme (2)", "### Software Engineer at Acme"]
 
 
 def test_resume_only_chat_answers_and_fit_still_asks_for_a_job(at):
@@ -270,7 +271,7 @@ def test_compare_all_shows_a_table_matching_the_cards():
     jobs_box(at).set_value([jd(1), jd(2)]).run()
     ask(at, "Compare all")
     table = next(d.value for d in at.dataframe if "Fit score" in d.value.columns)
-    assert list(table["Job"]) == ["#2 Software Engineer at Acme", "#1 Software Engineer at Acme"]
+    assert list(table["Job"]) == ["Software Engineer at Acme (2)", "Software Engineer at Acme"]
     assert [f"{s:.1f} / 100" for s in table["Fit score"]] == metrics(at)
 
 
@@ -281,9 +282,10 @@ def test_job_picker_is_sent_with_the_question():
     jobs_box(at).set_value([jd(1), jd(2)]).run()
     picker = at.selectbox[0]
     assert picker.options[0] == "Compare all"
-    picker.set_value(2).run()
+    second = at.session_state["uploads"].jobs[1]
+    picker.set_value(second.id).run()
     ask(at, "How should I prepare?")
-    assert answerer.calls[0][2].job_number == 2
+    assert answerer.calls[0][2].job_id == second.id
 
 
 def test_off_topic_reply_on_screen(at):

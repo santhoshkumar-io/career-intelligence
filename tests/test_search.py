@@ -59,7 +59,7 @@ def labels(pieces) -> list[str]:
 
 
 def test_the_closest_piece_comes_first(fake):
-    top = search.top_pieces("r1", SAMPLE, "Tell me about my AWS ECS work")
+    top = search.top_pieces("s1", "r1", SAMPLE, "Tell me about my AWS ECS work")
     assert len(top) == search.TOP
     assert top[0].label == "Job: Software Engineer, Lakeside Payments"
 
@@ -73,12 +73,12 @@ def test_the_closest_piece_comes_first(fake):
     ],
 )
 def test_the_right_piece_is_in_the_top_3(fake, question, label):
-    assert label in labels(search.top_pieces("r1", SAMPLE, question))
+    assert label in labels(search.top_pieces("s1", "r1", SAMPLE, question))
 
 
 def test_a_resume_is_embedded_once(fake):
-    search.top_pieces("r1", SAMPLE, "AWS?")
-    search.top_pieces("r1", SAMPLE, "Django?")
+    search.top_pieces("s1", "r1", SAMPLE, "AWS?")
+    search.top_pieces("s1", "r1", SAMPLE, "Django?")
     assert len(fake.calls) == 3  # the pieces once, then one call per question
     assert len(fake.calls[0]) == len(cut(SAMPLE))
     assert fake.calls[1:] == [["AWS?"], ["Django?"]]
@@ -86,29 +86,72 @@ def test_a_resume_is_embedded_once(fake):
 
 def test_a_short_resume_is_not_searched(fake):
     text = "Jane Doe\n\nI build APIs in Go."
-    assert labels(search.top_pieces("r2", text, "Go?")) == ["Part 1", "Part 2"]
+    assert labels(search.top_pieces("s1", "r2", text, "Go?")) == ["Part 1", "Part 2"]
     assert fake.calls == []
 
 
-def test_only_the_last_KEEP_resumes_are_kept(fake, monkeypatch):
-    monkeypatch.setattr(search, "KEEP", 2)
-    for rid in ("a", "b", "c"):
-        search.top_pieces(rid, SAMPLE, "AWS?")
-    assert list(search._kept) == ["resume-b", "resume-c"]
-    names = {c.name for c in search._client().list_collections()}
-    assert "resume-a" not in names
+def test_at_most_MAX_COLLECTIONS_are_kept(fake, monkeypatch):
+    monkeypatch.setattr(search, "MAX_COLLECTIONS", 2)
+    for rid in ("ra", "rb", "rc"):
+        search.top_pieces("s1", rid, SAMPLE, "AWS?")
+    assert search.names() == ["s1-rb", "s1-rc"]
+    stored = {c.name for c in search._client().list_collections()}
+    assert "s1-ra" not in stored
+
+
+# ---------- V9: one store per tab, swept after an hour idle ----------
+
+
+def test_two_sessions_never_share_search_pieces(fake):
+    search.top_pieces("tab1", "r1", SAMPLE, "AWS?")
+    search.top_pieces("tab2", "r1", SAMPLE, "AWS?")  # the same resume in another tab
+    assert search.names("tab1") == ["tab1-r1"] and search.names("tab2") == ["tab2-r1"]
+    assert len(fake.calls) == 4  # each tab embedded its own pieces
+    search.drop_session("tab1")
+    assert search.names() == ["tab2-r1"]
+    stored = {c.name for c in search._client().list_collections()}
+    assert stored == {"tab2-r1"}
+
+
+def test_a_session_idle_for_an_hour_loses_its_pieces_on_the_next_search(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(search, "clock", lambda: clock[0])
+    search.top_pieces("old", "r1", SAMPLE, "AWS?")
+    clock[0] += 30 * 60
+    search.top_pieces("busy", "r1", SAMPLE, "AWS?")
+    clock[0] += 31 * 60  # "old" has now been idle 61 minutes, "busy" 31
+    search.top_pieces("busy", "r1", SAMPLE, "Django?")
+    assert search.names() == ["busy-r1"]
+
+
+def test_an_active_session_keeps_its_pieces(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(search, "clock", lambda: clock[0])
+    search.top_pieces("tab", "r1", SAMPLE, "AWS?")
+    clock[0] += 50 * 60
+    search.touch("tab")  # the user did something (the app calls this on every rerun)
+    clock[0] += 50 * 60
+    search.top_pieces("other", "r1", SAMPLE, "AWS?")
+    assert "tab-r1" in search.names()
+
+
+def test_drop_forgets_one_resume(fake):
+    search.top_pieces("tab", "r1", SAMPLE, "AWS?")
+    search.top_pieces("tab", "r2", SAMPLE, "AWS?")
+    search.drop("tab", "r1")
+    assert search.names() == ["tab-r2"]
 
 
 def test_the_store_holds_vectors_and_labels_not_resume_text(fake):
-    search.top_pieces("r1", SAMPLE, "AWS?")
-    stored = search._client().get_collection("resume-r1").get(include=["documents", "metadatas"])
+    search.top_pieces("s1", "r1", SAMPLE, "AWS?")
+    stored = search._client().get_collection("s1-r1").get(include=["documents", "metadatas"])
     assert stored["documents"] == [None] * len(cut(SAMPLE))
     assert {m["label"] for m in stored["metadatas"]} == set(labels(cut(SAMPLE)))
 
 
 def test_no_key_raises_search_error():
     with pytest.raises(search.SearchError):
-        search.top_pieces("r1", SAMPLE, "AWS?")  # conftest blanks the key
+        search.top_pieces("s1", "r1", SAMPLE, "AWS?")  # conftest blanks the key
 
 
 def test_a_broken_embedder_raises_search_error():
@@ -116,7 +159,7 @@ def test_a_broken_embedder_raises_search_error():
         return [[1.0, 0.0]] if len(texts) == 1 else [[1.0, 0.0, 0.0]] * len(texts)
 
     with pytest.raises(search.SearchError):
-        search.top_pieces("r1", SAMPLE, "AWS?", embedder=wrong_size)
+        search.top_pieces("s1", "r1", SAMPLE, "AWS?", embedder=wrong_size)
 
 
 # ---------- find_facts ----------
@@ -125,7 +168,9 @@ def test_a_broken_embedder_raises_search_error():
 @pytest.fixture
 def up() -> Uploads:
     """The sample resume (7 pieces) and one job."""
-    return Uploads(resume=replace(resume(), text=SAMPLE), jobs=[job(1, ["Python", "Docker"])])
+    u = Uploads(resume=replace(resume(), text=SAMPLE))
+    u._add_job(job(1, ["Python", "Docker"]))
+    return u
 
 
 def test_experience_questions_get_the_top_3_pieces_not_the_whole_resume(fake, up):
@@ -142,17 +187,17 @@ def test_experience_questions_get_the_top_3_pieces_not_the_whole_resume(fake, up
 def test_interview_prep_searches_with_the_jobs_skills_too(monkeypatch, up):
     seen = []
 
-    def spy(resume_id, text, query):
+    def spy(session_id, resume_id, text, query):
         seen.append(query)
         return cut(text)[:3]
 
     monkeypatch.setattr(search, "top_pieces", spy)
-    facts = find_facts("interview_prep", 1, up, TODAY, "How do I prepare?")
+    facts = find_facts("interview_prep", "j1", up, TODAY, "How do I prepare?")
     assert seen == ["How do I prepare?\nJob: Role 1 at Co 1\nSkills: Python, Docker"]
     assert len(facts.pieces) == 3
 
 
-@pytest.mark.parametrize("kind, number", [("skill_gaps", 1), ("compare_jobs", None)])
+@pytest.mark.parametrize("kind, number", [("skill_gaps", "j1"), ("compare_jobs", None)])
 def test_other_question_types_do_not_search(fake, up, kind, number):
     facts = find_facts(kind, number, up, TODAY, "anything")
     assert fake.calls == [] and facts.pieces == []
@@ -177,7 +222,7 @@ def test_without_the_question_the_whole_resume_is_sent(fake, up):
 def test_experience_questions_search_with_the_question_alone(fake, up):
     """Even with one job (which every question then uses), only interview prep adds its skills."""
     facts = find_facts("experience", None, up, TODAY, "Django?")
-    assert facts.job_number == 1
+    assert facts.job_id == "j1"
     assert fake.calls[-1] == ["Django?"]
 
 

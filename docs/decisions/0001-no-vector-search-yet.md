@@ -25,6 +25,7 @@
 - **Vectors:** OpenAI's `text-embedding-3-small`, as picked above.
 - **Store:** Chroma, in memory only (decision 0006). It holds the vectors and labels, not the resume text, and nothing is written to disk.
 - **When:** the pieces are embedded the first time a resume gets an open question, then kept by the resume's id, for the last 20 resumes.
+  - *Changed in V9 (decision 0008):* collections are kept per browser tab, named `"{session_id}-{resume_id}"`. Instead of "the last 20 resumes", each search call sweeps away collections whose tab has been idle for more than an hour, with a hard cap of 200.
 - **Interview prep** searches with the question plus the job's title and must-have skills.
 - **Where:** only `core/facts.py` uses the search (`core/search.py`). `core/chat.py` changed by one line, to pass the question.
 

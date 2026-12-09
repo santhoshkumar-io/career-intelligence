@@ -64,7 +64,7 @@ def test_compare_all_table_matches_the_cards(up):
     got = last(chat)
     assert got.question_type == "compare_jobs"
     assert got.table == build_table(up, TODAY)
-    cards = {job_label(up, r.job): r.card.total for r in up.fit(TODAY)}
+    cards = {job_label(r.job): r.card.total for r in up.fit(TODAY)}
     assert {row["Job"]: row["Fit score"] for row in got.table} == cards
     print("\n" + "\n".join(f"{r['Job']}: {r['Fit score']}" for r in got.table) + "\n" + got.answer)
 

@@ -98,27 +98,28 @@ class FakeMatcher:
 
 class FakeSorter:
     """Sorts chat questions without GPT. `says` maps a phrase in the question →
-    (question_type, job_number). Otherwise `default`. `fail` raises FormError N times."""
+    (question_type, job_label). Otherwise `default`. `fail` raises FormError N times.
+    `calls` records (question, history, job lists) for every call."""
 
     def __init__(self, says=None, default=("experience", None), fail: int = 0):
         self.says = says or {}
         self.default = default
         self.fail = fail
-        self.calls: list[tuple[str, str, int]] = []
+        self.calls: list[tuple[str, str, str]] = []
 
-    def __call__(self, question, history, job_count):
+    def __call__(self, question, history, jobs):
         from core.chat import BAD_SORT
         from core.forms import FormError
         from core.models import QuestionSort
 
-        self.calls.append((question, history, job_count))
+        self.calls.append((question, history, jobs))
         if self.fail:
             self.fail -= 1
             raise FormError(BAD_SORT)
-        kind, number = next(
+        kind, label = next(
             (v for phrase, v in self.says.items() if phrase in question.lower()), self.default
         )
-        return QuestionSort(question_type=kind, job_number=number)
+        return QuestionSort(question_type=kind, job_label=label)
 
 
 class FakeAnswerer:

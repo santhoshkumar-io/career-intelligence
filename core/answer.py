@@ -63,5 +63,6 @@ def finish(reply: AnswerReply, facts: Facts) -> Answer:
         partly=facts.partly,
         table=facts.table,
         not_checked=dropped,
-        job_number=facts.job_number,
+        job_id=facts.job_id,
+        job_label=facts.job_label,
     )

@@ -14,3 +14,12 @@ def no_real_gpt(request, monkeypatch):
 def log_to_temp(tmp_path, monkeypatch):
     """Tests write the question log to a temp folder, never to the real logs/."""
     monkeypatch.setattr(config, "LOG_DIR", str(tmp_path / "logs"))
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits(monkeypatch):
+    """Each test starts with empty rate limits (V9): they're kept per process, in memory."""
+    from core import limits
+
+    monkeypatch.setattr(limits, "questions", limits.Limiter(limits.QUESTIONS_PER_HOUR))
+    monkeypatch.setattr(limits, "uploads", limits.Limiter(limits.UPLOADS_PER_HOUR))

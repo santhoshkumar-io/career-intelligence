@@ -29,7 +29,7 @@ def log_path() -> Path:
 def log_question(
     *,
     question_type: str | None,
-    job_number: int | None,
+    job_id: str | None,
     gpt_calls: int,
     input_tokens: int,
     output_tokens: int,
@@ -42,7 +42,7 @@ def log_question(
     line = {
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
         "question_type": question_type,
-        "job_number": job_number,
+        "job_id": job_id,  # the first 12 characters of the file hash, never the name
         "gpt_calls": gpt_calls,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
