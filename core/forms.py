@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 import openai
 from pydantic import BaseModel, ValidationError
 
-from core import config, usage
+from core import config, llm, usage
 from core.models import JobForm, ResumeForm
 from core.prompts import load
 
@@ -19,6 +19,7 @@ TRIES = 2  # the first try plus 1 retry (plan: "1 retry on a broken form")
 
 BAD_SHAPE = "Couldn't fill in the details for this file. Try uploading it again."
 NO_KEY = "No OpenAI API key. Add OPENAI_API_KEY to .env."
+BAD_KEY = "OpenAI refused the API key. Check OPENAI_API_KEY in .env."
 
 Form = TypeVar("Form", bound=BaseModel)
 
@@ -64,26 +65,43 @@ def wrap(text: str, start: str = START, end: str = END) -> str:
 
 
 def ask(
-    prompt_name: str, data: str, form: type[Form], client: Any = None, bad_shape: str = BAD_SHAPE
+    prompt_name: str,
+    data: str,
+    form: type[Form],
+    client: Any = None,
+    bad_shape: str = BAD_SHAPE,
+    *,
+    model: str | None = None,
+    kind: llm.Kind = "upload",
+    effort: str | None = None,
 ) -> Form:
     """One GPT call with structured output, checked by Pydantic. `data` is already wrapped.
-    A bad reply is tried once more, then raises FormError(bad_shape)."""
-    if client is None:
-        if not config.api_key():
-            raise FormError(NO_KEY)
-        client = openai.OpenAI(api_key=config.api_key())
 
-    instructions = load(prompt_name)
+    `model` defaults to the main model (config.MODEL). `kind` picks the retries and time limit
+    of the shared client (core/llm.py). `effort` sets the reasoning effort, when given.
+    The SDK retries network trouble; a bad reply is tried once more here (TRIES), then raises
+    FormError(bad_shape).
+    """
+    model = model or config.MODEL
+    if client is None:
+        try:
+            client = llm.client(kind)
+        except llm.NoKey as e:
+            raise FormError(NO_KEY) from e
+
+    extra: dict[str, Any] = {"reasoning": {"effort": effort}} if effort else {}
+    instructions = load(prompt_name)  # fixed text first, so OpenAI's prompt cache can work
     for _ in range(TRIES):
         usage.count_call()
         try:
             reply = client.responses.parse(
-                model=config.MODEL,
+                model=model,
                 instructions=instructions,
                 input=data,
                 text_format=form,
+                **extra,
             )
-            usage.record(reply)
+            usage.record(reply, model)
         except (
             ValidationError,
             ValueError,
@@ -92,7 +110,7 @@ def ask(
         ):
             continue  # bad shape → try again
         except openai.AuthenticationError as e:
-            raise FormError("OpenAI refused the API key. Check OPENAI_API_KEY in .env.") from e
+            raise FormError(BAD_KEY) from e
         except openai.RateLimitError as e:
             raise FormError("OpenAI is busy or the account is out of credit. Try again.") from e
         except (openai.APIConnectionError, openai.APITimeoutError) as e:

@@ -9,7 +9,7 @@ from datetime import date
 from typing import Any, Literal
 
 from core import answer as answer_step
-from core import usage
+from core import config, usage
 from core.facts import find_facts
 from core.forms import CHAT_END, CHAT_START, QUESTION_END, QUESTION_START, FormError, ask, wrap
 from core.log import log_question
@@ -17,6 +17,7 @@ from core.models import Answer, QuestionSort
 from core.upload import Uploads
 
 HISTORY = 6  # the last 6 chat messages go with each question
+SORT_CHARS = 300  # each message the sorter sees is cut to this many characters
 BAD_SORT = "Couldn't understand that question. Try asking it another way."
 OFF_TOPIC = (
     "I can only help with your resume and these job posts: fit, skill gaps, experience "
@@ -25,15 +26,28 @@ OFF_TOPIC = (
 
 
 def sort_question(question: str, history: str, job_count: int, client: Any = None) -> QuestionSort:
-    """One GPT call: what kind of question, and which job it names (if any)."""
+    """One call to the small router model: what kind of question, and which job it names.
+
+    Its input is kept small: the fixed instructions (sent as `instructions`), then the short
+    history (the last HISTORY messages, each cut to SORT_CHARS), then the question last.
+    """
     data = "\n\n".join(
         [
             wrap(history or "(none)", CHAT_START, CHAT_END),
-            wrap(question, QUESTION_START, QUESTION_END),
             f"Number of job posts uploaded: {job_count}",
+            wrap(question, QUESTION_START, QUESTION_END),
         ]
     )
-    return ask("sort", data, QuestionSort, client, bad_shape=BAD_SORT)
+    return ask(
+        "sort",
+        data,
+        QuestionSort,
+        client,
+        bad_shape=BAD_SORT,
+        model=config.ROUTER_MODEL,
+        kind="chat",
+        effort=config.ROUTER_EFFORT,
+    )
 
 
 @dataclass
@@ -56,6 +70,11 @@ class Chat:
         last = self.messages[-HISTORY:]
         return "\n".join(f"{m.role}: {m.text}" for m in last)
 
+    def short_history(self) -> str:
+        """For the sorter: one line per message, each cut to SORT_CHARS characters."""
+        last = self.messages[-HISTORY:]
+        return "\n".join(f"{m.role}: {' '.join(m.text.split())[:SORT_CHARS]}" for m in last)
+
     def sync(self, uploads: Uploads) -> None:
         """A replaced or removed resume clears the chat: old answers were about another one."""
         current = uploads.resume.id if uploads.resume else None
@@ -67,7 +86,7 @@ class Chat:
         """Work out the answer. Never raises: errors come back as a plain reply."""
         history = self.history()
         try:
-            sort = self.sorter(question, history, len(uploads.jobs))
+            sort = self.sorter(question, self.short_history(), len(uploads.jobs))
         except FormError as e:
             return Answer(answer=str(e), error=str(e))
         if sort.question_type == "off_topic":

@@ -1,6 +1,6 @@
 # 0004 — Which GPT model
 
-**Status:** decided, 2026-12-08.
+**Status:** decided, 2026-12-08. **Superseded by 0007** (2026-12-09): the main model is the same, the sorter now uses `gpt-6-luna`, and the setup note below changed.
 
 **Decided:** OpenAI `gpt-5.4-mini`, pinned to the snapshot `gpt-5.4-mini-2026-03-17`. It's set in one place, `core/config.py`, and `OPENAI_MODEL` in `.env` can override it.
 
@@ -15,6 +15,8 @@
 3. Does the task say which model or provider to use? No. OpenAI is fine.
 
 **Setup note:** this machine also had an old, expired `OPENAI_API_KEY` set in Windows. `core/config.py` loads `.env` with `override=True`, so the key in `.env` always wins.
+
+**Setup note, updated in V8 (decision 0007):** `core/config.py` now loads `.env` with `override=False`, so a real environment variable wins. A stale key set in Windows must now be **removed from the system** (System Properties → Environment Variables → delete the user variable `OPENAI_API_KEY`), not hidden by `.env`.
 
 **Considered:**
 - **A bigger top model:** only if the test questions fail with the small one.

@@ -19,10 +19,9 @@ from typing import Any
 
 import openai
 
-from core import config
+from core import config, llm
 from core.pieces import Piece, cut
 
-EMBED_MODEL = "text-embedding-3-small"  # decision 0001
 TOP = 3  # pieces returned per question
 KEEP = 20  # resumes kept in memory at once; the oldest is dropped
 
@@ -34,12 +33,12 @@ class SearchError(Exception):
 
 
 def embed(texts: list[str]) -> list[list[float]]:
-    """One OpenAI call for all the texts."""
-    if not config.api_key():
-        raise SearchError("no API key")
-    client = openai.OpenAI(api_key=config.api_key())
+    """One OpenAI call for all the texts, on the shared client (core/llm.py)."""
     try:
-        reply = client.embeddings.create(model=EMBED_MODEL, input=texts)
+        client = llm.client("upload")
+        reply = client.embeddings.create(model=config.EMBED_MODEL, input=texts)
+    except llm.NoKey as e:
+        raise SearchError("no API key") from e
     except openai.OpenAIError as e:
         raise SearchError(type(e).__name__) from e
     return [item.embedding for item in reply.data]

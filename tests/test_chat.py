@@ -6,6 +6,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
+from core import config
 from core.answer import BAD_ANSWER, NOT_FOUND, answer, build_input, finish
 from core.chat import BAD_SORT, HISTORY, OFF_TOPIC, Chat, sort_question
 from core.facts import build_table, find_facts
@@ -236,8 +237,10 @@ def test_log_counts_tokens_and_cost(up):
             self.responses = self
 
         def parse(self, **kw):
+            sent.append(kw)
             return replies.pop(0)
 
+    sent: list[dict] = []
     client = Client()
     c = Chat(
         sorter=lambda q, h, n: sort_question(q, h, n, client),
@@ -247,7 +250,11 @@ def test_log_counts_tokens_and_cost(up):
     line = json.loads(log_path().read_text(encoding="utf-8"))
     assert line["gpt_calls"] == 2
     assert line["input_tokens"] == 4000 and line["output_tokens"] == 210
-    assert line["cost_usd"] == pytest.approx((4000 * 0.75 + 210 * 4.50) / 1_000_000)
+    # V8: each call is priced by its own model: the sort by the router, the answer by the main.
+    sort_cost = (1000 * 0.10 + 10 * 0.50) / 1_000_000  # gpt-6-luna
+    answer_cost = (3000 * 0.75 + 200 * 4.50) / 1_000_000  # gpt-5.4-mini
+    assert line["cost_usd"] == pytest.approx(sort_cost + answer_cost)
+    assert [kw["model"] for kw in sent] == [config.ROUTER_MODEL, config.MODEL]
 
 
 def test_log_has_no_resume_text_phone_or_email():

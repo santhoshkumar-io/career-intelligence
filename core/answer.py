@@ -28,7 +28,8 @@ def build_input(question: str, history: str, facts: Facts) -> str:
 
 def answer(question: str, history: str, facts: Facts, client: Any = None) -> Answer:
     """One GPT call. Raises FormError with a plain message on failure."""
-    reply = ask("answer", build_input(question, history, facts), AnswerReply, client, BAD_ANSWER)
+    data = build_input(question, history, facts)
+    reply = ask("answer", data, AnswerReply, client, BAD_ANSWER, kind="chat")
     return finish(reply, facts)
 
 
