@@ -1,0 +1,63 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1329 >>
+stream
+BT
+/F1 10.5 Tf
+14 TL
+60 750 Td
+(Ravi Kumar) Tj T*
+(Hyderabad | ravi.kumar@example.com | +91 90000 22222 | linkedin.com/in/ravikumar-example) Tj T*
+() Tj T*
+(SUMMARY) Tj T*
+(Backend developer who builds data-heavy web services in Python.) Tj T*
+() Tj T*
+(EXPERIENCE) Tj T*
+(Software Engineer, Lakeside Payments                         Apr 2022 – Present) Tj T*
+(- Built REST APIs in Python with FastAPI, used by 40 partner banks.) Tj T*
+(- Moved reporting jobs from cron scripts to Airflow; queries in PostgreSQL.) Tj T*
+(- Wrote unit tests with pytest and set up GitHub Actions for CI.) Tj T*
+(- Packaged services with Docker and deployed them to AWS ECS.) Tj T*
+() Tj T*
+(Junior Developer, Brightpath Edtech                          Jul 2020 – Mar 2022) Tj T*
+(- Maintained a Django web app and its MySQL database.) Tj T*
+(- Wrote small data scripts in Python and pandas for the sales team.) Tj T*
+(- Took part in code reviews and on-call rotation.) Tj T*
+() Tj T*
+(PROJECTS) Tj T*
+(Expense tracker – React front end with a Flask API, hosted on Heroku.) Tj T*
+() Tj T*
+(SKILLS) Tj T*
+(Python, FastAPI, Django, Flask, PostgreSQL, MySQL, pandas, Airflow, Docker, AWS \(ECS, S3\),) Tj T*
+(pytest, GitHub Actions, Git, React \(basic\)) Tj T*
+() Tj T*
+(EDUCATION) Tj T*
+(B.Tech Computer Science, JNTU Hyderabad, 2016 – 2020) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001622 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1719
+%%EOF
