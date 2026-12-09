@@ -1,5 +1,13 @@
 # Career Intelligence Assistant
 
+## Demo videos
+
+I recorded a walkthrough of the app, split into three parts:
+
+1. [Part 1](https://www.loom.com/share/c7b9c740170c40558678f4a17edf39c7)
+2. [Part 2](https://www.loom.com/share/ad6b3ab674984bd6b8e9f1149a9db7bd)
+3. [Part 3](https://www.loom.com/share/9a0ca93c82b24fabade36f00f9c6d83c)
+
 ## How to run
 
 You need an OpenAI API key. Copy `.env.example` to `.env` and put the key after `OPENAI_API_KEY=`.
