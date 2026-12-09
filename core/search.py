@@ -21,11 +21,12 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from typing import Any
 
 import openai
 
-from core import config, llm
+from core import config, llm, usage
 from core.pieces import Piece, cut
 from core.session import IDLE_SECONDS
 
@@ -44,11 +45,15 @@ def embed(texts: list[str]) -> list[list[float]]:
     """One OpenAI call for all the texts, on the shared client (core/llm.py)."""
     try:
         client = llm.client("upload")
-        reply = client.embeddings.create(model=config.EMBED_MODEL, input=texts)
     except llm.NoKey as e:
         raise SearchError("no API key") from e
-    except openai.OpenAIError as e:
-        raise SearchError(type(e).__name__) from e
+    with usage.track("embed", config.EMBED_MODEL) as call:  # V12: priced and logged
+        call.attempt()
+        try:
+            reply = client.embeddings.create(model=config.EMBED_MODEL, input=texts)
+        except openai.OpenAIError as e:
+            raise SearchError(type(e).__name__) from e
+        call.add(reply)
     return [item.embedding for item in reply.data]
 
 
@@ -56,11 +61,15 @@ async def embed_async(texts: list[str]) -> list[list[float]]:
     """`embed` on the async client (V10: the pieces are embedded at upload, beside the forms)."""
     try:
         client = llm.async_client("upload")
-        reply = await client.embeddings.create(model=config.EMBED_MODEL, input=texts)
     except llm.NoKey as e:
         raise SearchError("no API key") from e
-    except openai.OpenAIError as e:
-        raise SearchError(type(e).__name__) from e
+    with usage.track("embed", config.EMBED_MODEL) as call:
+        call.attempt()
+        try:
+            reply = await client.embeddings.create(model=config.EMBED_MODEL, input=texts)
+        except openai.OpenAIError as e:
+            raise SearchError(type(e).__name__) from e
+        call.add(reply)
     return [item.embedding for item in reply.data]
 
 
@@ -72,7 +81,8 @@ _prefetched: OrderedDict[str, tuple[Embedder, Future]] = OrderedDict()
 def prefetch(query: str) -> None:
     """Start embedding `query` now, in the background (V11). Never raises."""
     fn = embed
-    future = _prefetch_pool.submit(fn, [query])
+    # A copied context, so the call is counted and logged under the question's request id.
+    future = _prefetch_pool.submit(copy_context().run, fn, [query])
     with _lock:
         _prefetched[query] = (fn, future)
         while len(_prefetched) > MAX_PREFETCH:

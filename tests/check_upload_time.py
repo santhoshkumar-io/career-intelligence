@@ -12,7 +12,8 @@ import time
 from datetime import date
 from pathlib import Path
 
-from core import search, usage
+from core import search
+from core.log import read_lines
 from core.upload import Upload, Uploads
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -34,15 +35,15 @@ def upload(name: str) -> Upload:
 def one_run() -> tuple[float, int, float | None]:
     up = Uploads()
     started = time.perf_counter()
-    with usage.meter() as used:
-        report = up.offer(upload(RESUME), [upload(n) for n in JOBS])
-        rows = up.fit(date.today())
+    report = up.offer(upload(RESUME), [upload(n) for n in JOBS])
+    rows = up.fit(date.today())
     took = time.perf_counter() - started
+    used = [x for x in read_lines("action") if x["action"] == "upload"][-1]  # V12: the log
     assert not (report.resume or report.errors or report.skipped), report
     assert up.resume is not None and len(up.jobs) == 5, "not every file was kept"
     assert all(r.card is not None for r in rows), "not every job was scored"
     assert search.has(up.session_id, up.resume.id), "the resume wasn't embedded"
-    return took, used.calls, used.cost_usd()
+    return took, used["model_calls"], used["cost_usd"]
 
 
 def main() -> None:
@@ -52,7 +53,7 @@ def main() -> None:
     for i in range(1, runs + 1):
         took, calls, cost = one_run()
         times.append(took)
-        print(f"run {i}: {took:.1f} s, {calls} GPT calls, ${cost}")
+        print(f"run {i}: {took:.1f} s, {calls} model calls, ${cost}")
     print(f"slowest {max(times):.1f} s, fastest {min(times):.1f} s (target < {TARGET_SECONDS} s)")
     print("PASS" if max(times) < TARGET_SECONDS else "FAIL")
 

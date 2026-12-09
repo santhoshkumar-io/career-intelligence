@@ -206,12 +206,16 @@ def test_every_question_writes_one_log_line(up):
     c.ask("Do I know SQL?", "j2", up, TODAY)
     c.ask("Write me a poem", None, up, TODAY)
     lines = [json.loads(x) for x in log_path().read_text(encoding="utf-8").splitlines()]
-    assert len(lines) == 2
+    assert len(lines) == 2  # fakes make no model calls, so only the two action lines
+    assert all(x["kind"] == "action" and x["action"] == "question" for x in lines)
     assert lines[0]["question_type"] == "experience" and lines[0]["job_id"] == "j2"
     assert lines[1]["question_type"] == "off_topic"
+    assert lines[0]["request_id"] != lines[1]["request_id"]
+    assert lines[0]["session_id"] == up.session_id[:12]
     assert set(lines[0]) == {
-        "time", "question_type", "job_id", "gpt_calls", "input_tokens", "output_tokens",
-        "cost_usd", "seconds", "proof_lines_dropped", "error",
+        "kind", "time", "request_id", "session_id", "action", "model_calls", "input_tokens",
+        "output_tokens", "cost_usd", "seconds", "error", "rate_limited", "question_type",
+        "job_id", "proof_lines_dropped", "search_fallback", "files", "kept", "failed",
     }
 
 
@@ -249,8 +253,16 @@ def test_log_counts_tokens_and_cost(up):
         answerer=lambda q, h, f: answer(q, h, f, client),
     )
     c.ask("Do I know SQL?", None, up, TODAY)
-    line = json.loads(log_path().read_text(encoding="utf-8"))
-    assert line["gpt_calls"] == 2
+    lines = [json.loads(x) for x in log_path().read_text(encoding="utf-8").splitlines()]
+    calls, line = lines[:-1], lines[-1]
+    # V12: one line per call, then the action line; all share the request id.
+    assert [(x["kind"], x["step"], x["model"]) for x in calls] == [
+        ("call", "sort", config.ROUTER_MODEL),
+        ("call", "answer", config.MODEL),
+    ]
+    assert {x["request_id"] for x in lines} == {line["request_id"]}
+    assert calls[0]["input_tokens"] == 1000 and calls[1]["output_tokens"] == 200
+    assert line["model_calls"] == 2
     assert line["input_tokens"] == 4000 and line["output_tokens"] == 210
     # V8: each call is priced by its own model: the sort by the router, the answer by the main.
     sort_cost = (1000 * 0.10 + 10 * 0.50) / 1_000_000  # gpt-6-luna

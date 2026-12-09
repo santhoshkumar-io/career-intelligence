@@ -216,8 +216,11 @@ def test_chat_streams_then_saves_the_finished_answer_and_logs_once(uploads):
     got = c.messages[-1].answer
     assert got.proof_lines == [GOOD_LINE] and got.not_checked == 1
     lines = [json.loads(x) for x in log_path().read_text(encoding="utf-8").splitlines()]
-    assert len(lines) == 1 and lines[0]["proof_lines_dropped"] == 1
-    assert lines[0]["output_tokens"] == 200  # the streamed call's usage was counted
+    calls = [x for x in lines if x["kind"] == "call"]
+    actions = [x for x in lines if x["kind"] == "action"]
+    assert len(actions) == 1 and actions[0]["proof_lines_dropped"] == 1
+    assert actions[0]["output_tokens"] == 200  # the streamed call's usage was counted
+    assert [(x["step"], x["output_tokens"], x["tries"]) for x in calls] == [("answer", 200, 1)]
 
 
 def test_a_fixed_reply_comes_in_one_piece(uploads):

@@ -12,8 +12,9 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from core import forms, match, search
+from core import forms, match, search, usage
 from core.doc_type import Box
+from core.log import log_action
 from core.models import JobForm, ResumeForm, SkillMatch
 from core.score import ScoreCard, score
 from core.session import new_id
@@ -266,9 +267,26 @@ class Uploads:
         if resume_checked is None and not job_checked:
             return report
         models = pipeline.models_for(self)
-        resume_out, job_outs = asyncio.run(
-            pipeline.run(self, resume_checked, job_checked, models)
-        )
+        with usage.action("upload", self.session_id) as used:  # V12: one action line
+            resume_out, job_outs = asyncio.run(
+                pipeline.run(self, resume_checked, job_checked, models)
+            )
+            outs = [o for o in [resume_out, *job_outs] if o is not None]
+            failed = sum(o.kind in ("error", "failed") for o in outs)
+            log_action(
+                request_id=used.request_id,
+                session_id=used.session_id,
+                action="upload",
+                model_calls=used.calls,
+                input_tokens=used.input_tokens,
+                output_tokens=used.output_tokens,
+                cost_usd=used.cost_usd(),
+                seconds=usage.seconds_since(used),
+                error="some files failed" if failed else None,
+                files=len(outs),
+                kept=sum(o.kind in ("keep", "ask") for o in outs),
+                failed=failed,
+            )
         self._apply(resume_out, job_outs, report)
         return report
 
@@ -446,7 +464,18 @@ class Uploads:
         self.matches = {k: v for k, v in self.matches.items() if live(k)}
         self.match_errors = {k: v for k, v in self.match_errors.items() if live(k)}
         if self.to_match():
-            asyncio.run(pipeline.match_missing(self, pipeline.models_for(self)))
+            with usage.action("match", self.session_id) as used:  # V12: one action line
+                asyncio.run(pipeline.match_missing(self, pipeline.models_for(self)))
+                log_action(
+                    request_id=used.request_id,
+                    session_id=used.session_id,
+                    action="match",
+                    model_calls=used.calls,
+                    input_tokens=used.input_tokens,
+                    output_tokens=used.output_tokens,
+                    cost_usd=used.cost_usd(),
+                    seconds=usage.seconds_since(used),
+                )
 
     def retry_match(self, job_id: str) -> None:
         if self.resume:

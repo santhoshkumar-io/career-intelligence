@@ -273,7 +273,7 @@ Every model call is in the local log, and is traced in LangSmith when that is sw
 Upload now runs many calls at once. Cost and errors per call can't be seen from one line per question.
 
 ### Steps
-1. LangSmith is optional. The clients are wrapped only when `LANGSMITH_API_KEY` is set and `LANGSMITH_TRACING=true`. Inputs and outputs are always hidden.
+1. LangSmith is optional. Tracing is on only when `LANGSMITH_API_KEY` is set and `LANGSMITH_TRACING=true`. Inputs and outputs are always hidden. (Built as our own runs around each call rather than `wrap_openai`, which misses streaming and embeddings; decision 0012.)
 2. One parent trace per user action (`upload`, `question`), with each model call as a child. Metadata: session id, request id, step, model. Tags: `rate_limited`, `proof_lines_dropped=N`, `search_fallback`.
 3. The local log: one JSON line per model call (step, model, tokens, cost including embeddings, seconds, bad-shape tries, error) and one summary line per action. In `logs/app.jsonl`, rotated (5 files × 5 MB).
 4. Still never in the log: the question, the answer, file names, resume text, emails, phone numbers. `log_*` functions take keyword arguments only.

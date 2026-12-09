@@ -150,3 +150,4 @@ class Answer(BaseModel):
     job_id: str | None = None  # the job the answer is about, if any (V9: ids, not numbers)
     job_label: str | None = None  # its fixed label, as shown on the screen
     error: str | None = None  # set when the reply is an error message from the app
+    search_fallback: bool = False  # V12: the search failed; the whole resume was sent

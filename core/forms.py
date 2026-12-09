@@ -141,20 +141,21 @@ def ask(
         except llm.NoKey as e:
             raise FormError(NO_KEY, ours=True) from e
     request = _request(prompt_name, data, form, model, effort)
-    for _ in range(TRIES):
-        usage.count_call()
-        try:
-            reply = client.responses.parse(**request)
-            usage.record(reply, model)
-        except BAD_SHAPE_ERRORS:
-            continue  # bad shape → try again
-        except openai.OpenAIError as e:
-            raise _plain(e) from e
-        parsed = getattr(reply, "output_parsed", None)
-        if isinstance(parsed, form):
-            return parsed
-        # None means a refusal or an empty reply: also a bad shape.
-    raise FormError(bad_shape)
+    with usage.track(prompt_name, model) as call:  # V12: one log line per call
+        for _ in range(TRIES):
+            call.attempt()
+            try:
+                reply = client.responses.parse(**request)
+                call.add(reply)
+            except BAD_SHAPE_ERRORS:
+                continue  # bad shape → try again
+            except openai.OpenAIError as e:
+                raise _plain(e) from e
+            parsed = getattr(reply, "output_parsed", None)
+            if isinstance(parsed, form):
+                return parsed
+            # None means a refusal or an empty reply: also a bad shape.
+        raise FormError(bad_shape)
 
 
 async def ask_async(
@@ -176,16 +177,17 @@ async def ask_async(
         except llm.NoKey as e:
             raise FormError(NO_KEY, ours=True) from e
     request = _request(prompt_name, data, form, model, effort)
-    for _ in range(TRIES):
-        usage.count_call()
-        try:
-            reply = await client.responses.parse(**request)
-            usage.record(reply, model)
-        except BAD_SHAPE_ERRORS:
-            continue
-        except openai.OpenAIError as e:
-            raise _plain(e) from e
-        parsed = getattr(reply, "output_parsed", None)
-        if isinstance(parsed, form):
-            return parsed
-    raise FormError(bad_shape)
+    with usage.track(prompt_name, model) as call:
+        for _ in range(TRIES):
+            call.attempt()
+            try:
+                reply = await client.responses.parse(**request)
+                call.add(reply)
+            except BAD_SHAPE_ERRORS:
+                continue
+            except openai.OpenAIError as e:
+                raise _plain(e) from e
+            parsed = getattr(reply, "output_parsed", None)
+            if isinstance(parsed, form):
+                return parsed
+        raise FormError(bad_shape)

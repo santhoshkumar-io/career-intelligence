@@ -1,6 +1,6 @@
 # 0005: Question log and cost
 
-**Status:** decided, 2026-12-08.
+**Status:** decided, 2026-12-08. **Updated by 0012 (V12):** the log is now `logs/app.jsonl`, rotated, with one line per model call plus one per action; embeddings are priced too. The privacy rules below are unchanged.
 
 **Decided:**
 - **Where the log goes:** one JSON line per chat question, written to `logs/questions.jsonl` and to the console. `logs/` is git-ignored and left out of the Docker build. In Docker, `docker logs` shows the same lines. `LOG_DIR` in `.env` can move the file.

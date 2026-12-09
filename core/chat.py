@@ -6,7 +6,6 @@ V11 (decision 0013): `ask_stream` yields the answer text as it arrives; `ask` is
 work without showing the text as it comes.
 """
 
-import time
 from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from datetime import date
@@ -26,7 +25,7 @@ from core.forms import (
     ask,
     wrap,
 )
-from core.log import log_question
+from core.log import log_action
 from core.models import Answer, QuestionSort
 from core.upload import Uploads
 
@@ -214,9 +213,8 @@ class Chat:
         question = question.strip()
         if not question:
             return
-        started = time.perf_counter()
         streamed = False
-        with usage.meter() as used:
+        with usage.action("question", uploads.session_id) as used:
             steps = self._steps(question, picked, uploads, today)
             while True:
                 try:
@@ -226,17 +224,25 @@ class Chat:
                     break
                 streamed = True
                 yield piece
-        log_question(
-            question_type=got.question_type,
-            job_id=got.job_id[:12] if got.job_id else None,
-            gpt_calls=used.calls,
-            input_tokens=used.input_tokens,
-            output_tokens=used.output_tokens,
-            cost_usd=used.cost_usd(),
-            seconds=time.perf_counter() - started,
-            proof_lines_dropped=got.not_checked,
-            error=got.error,
-        )
+            tags = [f"proof_lines_dropped={got.not_checked}"]
+            if got.search_fallback:
+                tags.append("search_fallback")
+            used.run.tag(*tags)
+            log_action(
+                request_id=used.request_id,
+                session_id=used.session_id,
+                action="question",
+                model_calls=used.calls,
+                input_tokens=used.input_tokens,
+                output_tokens=used.output_tokens,
+                cost_usd=used.cost_usd(),
+                seconds=usage.seconds_since(used),
+                error=got.error,
+                question_type=got.question_type,
+                job_id=got.job_id[:12] if got.job_id else None,
+                proof_lines_dropped=got.not_checked,
+                search_fallback=got.search_fallback,
+            )
         self.messages.append(Message("user", question))
         self.messages.append(Message("assistant", got.answer, got))
         if not streamed:

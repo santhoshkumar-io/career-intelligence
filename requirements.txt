@@ -6,3 +6,4 @@ pypdf==7.3.0
 python-dotenv==1.2.4
 PyYAML==6.0.4
 chromadb==1.5.9  # V7: vector search, in memory only (decision 0006)
+langsmith==0.16.10  # V12: optional tracing, inputs and outputs hidden (decision 0012)

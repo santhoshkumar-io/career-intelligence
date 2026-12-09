@@ -5,7 +5,7 @@ from datetime import date
 
 import streamlit as st
 
-from core import limits, search
+from core import limits, search, usage
 from core.chat import Chat
 from core.facts import job_label
 from core.models import Answer, JobForm, ResumeForm
@@ -57,6 +57,7 @@ def take_upload_slots(n: int) -> bool:
     if wait is None:
         return True
     state.messages = [("error", limits.uploads_refused(wait))]
+    usage.refused("upload", up.session_id)  # V12: logged, and tagged in LangSmith
     return False
 
 
@@ -306,6 +307,7 @@ else:
         wait = limits.questions.take(ip_key)  # V9: checked before any work
         if wait is not None:
             state.unsent = (wait, question)
+            usage.refused("question", up.session_id)
         else:
             state.unsent = None
             with st.chat_message("user"):

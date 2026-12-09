@@ -49,6 +49,7 @@ class Facts:
     has_resume: bool = False
     resume_text: str = ""  # what proof lines are checked against (V5), always the whole text
     pieces: list[str] = field(default_factory=list)  # labels of the resume pieces sent (V7)
+    search_fallback: bool = False  # the search failed, so the whole resume was sent (V12)
     # Built by code, shown as they are:
     missing: list[str] = field(default_factory=list)
     partly: list[str] = field(default_factory=list)
@@ -190,6 +191,7 @@ def _resume_text(
             found = search.top_pieces(session_id, resume.id, resume.text, query)
         except search.SearchError:
             found = []  # e.g. OpenAI unreachable: send the whole text, as before V7
+            facts.search_fallback = True
         if found:
             facts.pieces = [p.label for p in found]
             note = (

@@ -83,6 +83,7 @@ class AnswerStream:
             job_id=self.facts.job_id,
             job_label=self.facts.job_label,
             error=message,
+            search_fallback=self.facts.search_fallback,
         )
 
     def _stream(self) -> Iterator[str]:
@@ -94,25 +95,27 @@ class AnswerStream:
             except llm.NoKey as e:
                 raise FormError(NO_KEY, ours=True) from e
         text = AnswerText()
-        usage.count_call()
-        try:
-            with client.responses.stream(
-                model=config.MODEL,
-                instructions=load("answer"),
-                input=self.data,
-                text_format=AnswerReply,
-            ) as stream:
-                for event in stream:
-                    if getattr(event, "type", "") == "response.output_text.delta":
-                        new = text.feed(event.delta)
-                        if new:
-                            yield new
-                final = stream.get_final_response()
-        except BAD_SHAPE_ERRORS:
-            return None
-        except openai.OpenAIError as e:
-            raise _plain(e) from e
-        usage.record(final, config.MODEL)
+        with usage.track("answer", config.MODEL) as call:  # V12: one log line per call
+            call.attempt()
+            try:
+                with client.responses.stream(
+                    model=config.MODEL,
+                    instructions=load("answer"),
+                    input=self.data,
+                    text_format=AnswerReply,
+                ) as stream:
+                    for event in stream:
+                        if getattr(event, "type", "") == "response.output_text.delta":
+                            new = text.feed(event.delta)
+                            if new:
+                                yield new
+                    final = stream.get_final_response()
+            except BAD_SHAPE_ERRORS:
+                call.error = "bad_shape"
+                return None
+            except openai.OpenAIError as e:
+                raise _plain(e) from e
+            call.add(final)
         parsed = getattr(final, "output_parsed", None)
         return parsed if isinstance(parsed, AnswerReply) else None
 
@@ -154,4 +157,5 @@ def finish(reply: AnswerReply, facts: Facts) -> Answer:
         not_checked=dropped,
         job_id=facts.job_id,
         job_label=facts.job_label,
+        search_fallback=facts.search_fallback,
     )
