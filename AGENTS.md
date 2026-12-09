@@ -27,4 +27,4 @@ GPT never makes a number that the app shows as a score, a year count or a total.
 - Run: `streamlit run app.py`
 - Tests: `pytest`
 - Style check: `ruff check .`
-- Docker: `docker build -t cia . && docker run -p 8501:8501 --env-file .env cia`
+- Docker: `docker compose up --build` (then http://localhost:8501; logs: `docker compose logs`)

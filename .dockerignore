@@ -1,12 +1,28 @@
+# Secrets and personal data never go into the image.
 .env
-.venv/
-venv/
-.git/
-__pycache__/
-.pytest_cache/
-.ruff_cache/
-tests/
-docs/
-samples/
+.env.*
+!.env.example
 logs/
 local_test_files/
+samples/
+
+# Not needed to run the app.
+.git/
+.gitignore
+tests/
+docs/
+README.md
+AGENTS.md
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Caches and virtualenvs.
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.claude/
+.vscode/

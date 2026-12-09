@@ -1,0 +1,25 @@
+# V13: `docker compose up --build`, then open http://localhost:8501 (decision 0014).
+services:
+  app:
+    build: .
+    image: cia
+    ports:
+      - "${PORT:-8501}:8501"  # PORT=8600 docker compose up, if 8501 is taken
+    env_file: .env  # the keys; never copied into the image
+    volumes:
+      - logs:/app/logs  # logs/app.jsonl survives a restart or a rebuild
+    restart: unless-stopped
+    mem_limit: 1g
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  logs:
