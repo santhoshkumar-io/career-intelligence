@@ -14,7 +14,9 @@ The app turns those posts into one plan: where to apply first, what to learn fir
 
 This is a screening task. **Shipped = V6 is done.** The reviewer can run it with one command, and the README answers the task's questions: approach and decisions, and engineering standards followed and skipped.
 
-**Build order: V1 → V5, then V7, then V6** (decision 0006). V7 comes before the hand-in so the README describes the finished app. V6 is still the shipped point: if V7 can't meet its exit check, it is dropped and V6 goes ahead without it.
+**Build order: V1 → V5, then V7, then V8 → V13, then V6** (decisions 0006 and 0007). V7 to V13 come before the hand-in so the README describes the finished app. V6 is still the shipped point.
+
+V8 to V13 make the working app faster, safer, per-tab, observable and containerised for a first local release. They are not a rewrite: the fixed pipeline (0002), scores from code (0003), the proof check, the data markers, the off-topic reply and the top-3 search with whole-resume fallback all stay.
 
 ## Shape of the app
 
@@ -168,6 +170,143 @@ Before handing it to a reviewer, you need proof that it's correct, not just that
 
 ---
 
+## V8 — Models and calls
+
+### Outcome
+One shared OpenAI setup, with a cheap sorter model, 30-second time limits and automatic retries.
+
+### Why now
+Every later version (parallel upload, streaming, tracing) builds on one place that makes clients. Today each call builds a new client with no time limit.
+
+### Steps
+1. `core/config.py`: main model `gpt-5.4-mini-2026-03-17` (`OPENAI_MODEL`), sorter `gpt-6-luna` with reasoning effort "none" (`OPENAI_ROUTER_MODEL`), embeddings `text-embedding-3-small` (`OPENAI_EMBED_MODEL`), prices for all three with the date checked. Real environment variables win over `.env`. `.env.example` lists every variable.
+2. New `core/llm.py`: the only file that builds OpenAI clients. One sync client; one async client per event loop. Every call has a 30 s time limit. SDK retries: 2 for upload calls (forms, match, embeddings), 1 for chat calls (sorter, answer). A refused key is never retried.
+3. `ask()` in `core/forms.py` takes the model. The "badly shaped reply → try once more" loop stays. Cost is worked out per call, by that call's model.
+4. The sorter uses the sorter model and a small input: its fixed instructions, then the last 6 messages cut to 300 characters each, then the question. Fixed instructions come first in every prompt, so prompt caching can work. The search uses the shared client and keeps its fallback.
+5. Decision 0007 (replaces 0004). Live run of the question set.
+
+### Exit check
+- The 18 questions in `tests/questions.yaml` and the 5 search questions pass on the new setup (live). More than 3 quality failures → stop.
+- A test proves the sorter call uses the sorter model and the answer call uses the main model.
+- A test with a fake network proves a timeout is retried 2 times for upload calls and 1 time for chat, and a refused key is not retried.
+- No file other than `core/llm.py` creates an OpenAI client.
+
+---
+
+## V9 — Tabs, job names and limits
+
+### Outcome
+Each browser tab has its own data, which expires after 1 hour without use. Jobs have fixed names. File and rate limits are enforced.
+
+### Why now
+Removing a job renumbers the rest, so old chat answers point at the wrong job. Tabs share the search store, and nothing limits use. These must be fixed before the app is shared.
+
+### Steps
+1. **Per-tab session** (`core/session.py`): a random id per tab and the time of the last action. After 1 hour idle, the next rerun clears everything (search pieces included) and says "Your session was cleared after 1 hour without activity. Please upload your files again." Search collections are named `"{session_id}-{resume_id}"`. Each search call sweeps away collections idle for more than 1 hour, with a hard cap of 200 (this replaces "keep the last 20").
+2. **Job names, not numbers:** "{title} at {company}", the title alone, or the file name; " (2)", " (3)" for repeats. A name never changes while its job exists. The sorter gets the list of names and returns one (or none); code maps it to the job. Asking about a removed job gets "That job post (X) was removed, so I can't answer about it." with no model call. When jobs have been removed, the history sent to the models starts with "These job posts were removed; do not use them: …".
+3. **Chat when files change:** a new resume clears the chat. Adding a job keeps it. Removing one keeps it and adds the note "X was removed."
+4. **File checks:** a `.pdf` must really start as a PDF, and a `.txt` must be real text. At most 2,000 words for a resume and 2,500 for a job post, checked before any model call.
+5. **Rate limits per network address** (`core/limits.py`): 100 questions and 30 file uploads an hour. Checked before any work. A file that failed on our side gives its slot back. Hitting the limit says when to try again.
+
+### Exit check
+- Two sessions with different ids never see each other's files, chat or search pieces (test).
+- With the clock moved 61 minutes on, the next rerun clears the session and shows the expiry message (test).
+- Removing job A, then asking about job A, returns the fixed "was removed" reply, and the fake model records 0 calls (test).
+- Two jobs with the same title and company get different names, and the names don't change when another job is removed (test).
+- A 2,001-word resume and a renamed `.exe` saved as `.pdf` are rejected before any model call (test).
+- The 101st question and the 31st upload in an hour from one address are refused with a retry time. A file that failed because OpenAI was down doesn't use up a slot (tests).
+
+---
+
+## V10 — Parallel upload
+
+### Outcome
+1 resume + 5 job posts are scored in under 30 s, with the model calls running at the same time.
+
+### Why now
+Today the files are filled and matched one by one, which takes well over a minute for a full set.
+
+### Steps
+1. One form with both upload boxes and a single **Analyse** button. "Replace your current resume?" and "Is this your resume?" show after processing.
+2. New `core/pipeline.py` (async): the code checks run first for all files. Then, at most 7 calls at a time: the resume form, the resume search pieces (embedded now, at upload), and each job form. Each job's match starts as soon as its own form is done, from the resume text.
+3. Unsure job posts are matched only after "Yes". A rejected or replaced resume drops its matches and its search pieces. A file uploaded again after removal reuses its saved form.
+4. One failed file never blocks the others: a failed job shows **Retry**, the rest show their scores. Scores are still worked out by `core/score.py`.
+5. Decision 0010, and notes in 0001 and 0006 (embedding at upload, per-session collections, the sweep).
+
+### Exit check
+- With fake models that wait fixed times: at most 7 calls run at once, each match starts right after its own form, and the total time is about the longest chain, not the sum (test).
+- One failed job form leaves the other 4 jobs scored, and the failed one can be retried (test).
+- A live run of 1 resume + 5 job posts finishes in under 30 s. The real time is in the V10 note.
+- The same match results give the same scores as before V10.
+
+---
+
+## V11 — Streaming chat
+
+### Outcome
+Chat answers appear word by word. Proof lines and lists are added when the answer ends.
+
+### Why now
+A 3–5 second blank wait feels broken. Streaming shows progress without changing the pipeline.
+
+### Steps
+1. `answer` is the first field of the answer form, so it streams first.
+2. A small tolerant reader pulls the growing `answer` text out of the streamed reply (escapes, and a chunk cut in the middle of one).
+3. When the stream ends, the full reply is checked by Pydantic and finished as today: proof lines checked, failed ones dropped, code-built lists and table added. `not_found` on an experience question replaces the text with "I don't see this in your resume."
+4. A badly shaped reply is retried once without streaming; if that fails too: "Couldn't answer that, please ask again." No Retry button in chat.
+5. Model text is shown as plain Markdown, never with HTML on. Decision 0013.
+
+### Exit check
+- A test feeds the reader split chunks (escaped quotes, a cut in the middle of an escape) and gets the right growing text.
+- A test proves proof lines are still checked after a streamed answer, and dropped lines are counted.
+- Live: 20 questions. 95% get the full answer in under 5 s. The numbers are in the V11 note.
+- `unsafe_allow_html=True` appears nowhere.
+
+---
+
+## V12 — Monitoring
+
+### Outcome
+Every model call is in the local log, and is traced in LangSmith when that is switched on, with no resume text in either.
+
+### Why now
+Upload now runs many calls at once. Cost and errors per call can't be seen from one line per question.
+
+### Steps
+1. LangSmith is optional. The clients are wrapped only when `LANGSMITH_API_KEY` is set and `LANGSMITH_TRACING=true`. Inputs and outputs are always hidden.
+2. One parent trace per user action (`upload`, `question`), with each model call as a child. Metadata: session id, request id, step, model. Tags: `rate_limited`, `proof_lines_dropped=N`, `search_fallback`.
+3. The local log: one JSON line per model call (step, model, tokens, cost including embeddings, seconds, bad-shape tries, error) and one summary line per action. In `logs/app.jsonl`, rotated (5 files × 5 MB).
+4. Still never in the log: the question, the answer, file names, resume text, emails, phone numbers. `log_*` functions take keyword arguments only.
+5. Decision 0012 (updates 0005).
+
+### Exit check
+- After a full upload and 5 questions, the log has one line per model call plus one per action. Searching it for any resume line, email or phone number from the test files finds nothing.
+- With LangSmith on and a fake network, the payloads sent contain no resume text (test).
+- With LangSmith off (no key), the app and all tests run unchanged.
+
+---
+
+## V13 — Container
+
+### Outcome
+One command, `docker compose up --build`, runs the app with a health check, limits and config.
+
+### Why now
+The last step before the hand-in: the reviewer runs exactly this.
+
+### Steps
+1. `Dockerfile`: `python:3.12-slim`, non-root, multi-stage or `--no-cache-dir`; only `app.py`, `core/`, `prompts/` and `.streamlit/` are copied. The health check stays on `/_stcore/health`.
+2. `docker-compose.yml`: one service, port 8501, `env_file: .env`, a named volume for `logs/`, `restart: unless-stopped`, a 1 GB memory limit, and the health check.
+3. `.dockerignore` keeps `.env`, `logs/`, tests, docs, `.git`, caches and virtualenvs out.
+4. Update the commands in `AGENTS.md`.
+5. Build, run and record the image size.
+
+### Exit check
+- `docker compose up --build` from a clean clone (with a `.env`) serves the app, and the health check turns healthy. The image holds no `.env` and no tests.
+- Logs appear in the volume and in `docker compose logs`.
+
+---
+
 ## V6 — Hand it in
 
 ### Outcome
@@ -224,12 +363,13 @@ Built before the hand-in, so the README describes the finished app (decision 000
 
 ### Chat (V4)
 - Jobs are numbered in upload order: #1 is the first job post kept. Score cards show the number, so "Job #2" means the same job even though the cards are sorted best first.
+- **From V9 (decision 0011): names, not numbers.** A job is shown as "{title} at {company}" (the title alone with no company, the file name with no title), with " (2)", " (3)" for repeats in upload order. A name never changes while the job exists. Removed jobs are remembered for the session, and a question about one gets "That job post (X) was removed, so I can't answer about it." with no model call.
 - The job named in the question wins; otherwise the job picker above the chat decides. With only one job post, it is used without asking.
 - The missing-skills list and the compare table are built by code, never by GPT, so they always match the score cards. GPT writes the advice and summary around them.
 - Fixed replies, written by code with no answer call:
   - Off-topic: "I can only help with your resume and these job posts: fit, skill gaps, experience and interview prep."
   - `not_found`: "I don't see this in your resume."
-  - A job that isn't there: "There's no Job #7. You have 3 job posts."
+  - A job that isn't there: "There's no Job #7. You have 3 job posts." (From V9 the reply names the job asked about instead of a number.)
   - Something missing: "Add your resume to …" / "Add a job post to …". A gap question with several jobs and none picked: "Which job?"
 - Replacing or removing the resume clears the chat.
 - "I don't see this in your resume" replaces the answer only for experience questions. In interview prep and skill gaps, a missing skill is expected, so GPT's advice is kept.
@@ -241,6 +381,9 @@ Built before the hand-in, so the README describes the finished app (decision 000
 - **Chat answers:** a proof line that fails is removed, and the answer says how many lines were removed ("Not checked").
 
 ### Question log (V5, decision 0005)
+
+*From V12 (decision 0012): one line per model call plus one summary line per action (upload or question), in `logs/app.jsonl`, rotated. The same rule holds: no question, answer, file names, resume text, phone numbers or emails.*
+
 - One JSON line per question in `logs/questions.jsonl`, plus the console.
 - Fields:
   - time
@@ -290,6 +433,9 @@ If the word check already says the file belongs in the other box, GPT isn't call
 - Up to 5 job posts, 1 resume, PDF or .txt, under 5 MB each
 - Last 6 chat messages sent with each question
 - 1 retry on a broken form
+- From V8: 30 s time limit per call; SDK retries: 2 for upload calls, 1 for chat calls
+- From V9: resume up to 2,000 words, job post up to 2,500 words; 100 questions and 30 uploads per network address per hour; a tab's data is cleared after 1 hour without activity
+- From V10: at most 7 model calls at once
 
 ### Libraries
-Python 3.11+, streamlit, openai, pydantic, pypdf, pytest, ruff, python-dotenv, pyyaml. V7 only: chromadb.
+Python 3.11+, streamlit, openai, pydantic, pypdf, pytest, ruff, python-dotenv, pyyaml. V7 only: chromadb. V12: langsmith (optional at run time).
