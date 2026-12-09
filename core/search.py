@@ -9,6 +9,9 @@
   share vectors (V9, decision 0008). On every search call, collections whose session has been
   idle for more than an hour are deleted, with a hard cap of MAX_COLLECTIONS as a safety net.
 
+V11: `prefetch` embeds a question in the background while it is being sorted; a search with
+the same question then uses that vector instead of making the call again (decision 0013).
+
 Any failure raises SearchError. The caller then falls back to the whole resume text.
 Nothing here logs resume text (rule 6).
 """
@@ -17,6 +20,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 import openai
@@ -60,6 +64,34 @@ async def embed_async(texts: list[str]) -> list[list[float]]:
     return [item.embedding for item in reply.data]
 
 
+MAX_PREFETCH = 20  # questions waiting for their search; the oldest goes first
+_prefetch_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="prefetch")
+_prefetched: OrderedDict[str, tuple[Embedder, Future]] = OrderedDict()
+
+
+def prefetch(query: str) -> None:
+    """Start embedding `query` now, in the background (V11). Never raises."""
+    fn = embed
+    future = _prefetch_pool.submit(fn, [query])
+    with _lock:
+        _prefetched[query] = (fn, future)
+        while len(_prefetched) > MAX_PREFETCH:
+            _prefetched.popitem(last=False)
+
+
+def _query_vector(query: str, embedder: Embedder) -> list[list[float]]:
+    """The prefetched vector when there is one for this query (made by the same embedder);
+    otherwise one call now. A failed prefetch is tried once more here."""
+    with _lock:
+        got = _prefetched.pop(query, None)
+    if got is not None and got[0] is embedder:
+        try:
+            return got[1].result(timeout=config.TIMEOUT)
+        except Exception:  # noqa: BLE001  (fall through to a fresh call)
+            pass
+    return embedder([query])
+
+
 def needs_search(text: str, k: int = TOP) -> list[Piece] | None:
     """The pieces to embed, or None if the resume is too short to be worth searching."""
     pieces = cut(text)
@@ -95,7 +127,7 @@ def top_pieces(
         return pieces  # nothing to choose between: no search, no calls
     try:
         collection = _collection(session_id, resume_id, pieces, embedder)
-        found = collection.query(query_embeddings=embedder([query]), n_results=k)
+        found = collection.query(query_embeddings=_query_vector(query, embedder), n_results=k)
         return [pieces[int(i)] for i in found["ids"][0]]
     except SearchError:
         raise
@@ -238,3 +270,4 @@ def reset() -> None:
         for name in list(_kept):
             _delete_locked(name)
         _active.clear()
+        _prefetched.clear()

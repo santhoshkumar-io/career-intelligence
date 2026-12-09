@@ -308,8 +308,12 @@ else:
             state.unsent = (wait, question)
         else:
             state.unsent = None
-            with st.spinner("Thinking…"):
-                chat.ask(question, picked, up, date.today())
+            with st.chat_message("user"):
+                st.markdown(question)
+            # V11: the answer text streams in; the rerun then shows the finished answer with
+            # its checked proof lines, lists and table (decision 0013).
+            with st.chat_message("assistant"):
+                st.write_stream(chat.ask_stream(question, picked, up, date.today()))
         st.rerun()
 
 # ---------- What the app has read ----------

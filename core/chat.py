@@ -1,15 +1,19 @@
 """The chat: sort the question → find the facts → answer from the facts only.
 
 A fixed pipeline, not an agent loop (decision 0002). No Streamlit here.
+
+V11 (decision 0013): `ask_stream` yields the answer text as it arrives; `ask` is the same
+work without showing the text as it comes.
 """
 
 import time
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
 from core import answer as answer_step
-from core import config, usage
+from core import config, search, usage
 from core.facts import REMOVED, find_facts, job_label, no_such_job, removed_note
 from core.forms import (
     CHAT_END,
@@ -86,11 +90,15 @@ class Message:
 
 @dataclass
 class Chat:
-    """The chat for this session. `sorter` and `answerer` are swapped for fakes in tests."""
+    """The chat for this session. `sorter` and `answerer` are swapped for fakes in tests.
+
+    `answerer(question, history, facts)` returns either a finished Answer or a stream
+    (an iterable of text pieces with a `result` Answer at the end, as core/answer.py gives).
+    """
 
     messages: list[Message] = field(default_factory=list)
     sorter: Any = sort_question
-    answerer: Any = answer_step.answer
+    answerer: Any = answer_step.stream_answer
     resume_id: str | None = None
     job_ids: list[str] = field(default_factory=list)  # the jobs the chat last saw
 
@@ -140,12 +148,28 @@ class Chat:
     def reply(self, question: str, picked: str | None, uploads: Uploads, today: date) -> Answer:
         """Work out the answer. Never raises: errors come back as a plain reply.
         `picked` is the job id chosen in the picker, or None for "Compare all"."""
+        steps = self._steps(question, picked, uploads, today)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as done:
+                return done.value
+
+    def _steps(
+        self, question: str, picked: str | None, uploads: Uploads, today: date
+    ) -> Generator[str, None, Answer]:
+        """Yield answer text as it streams; return the finished Answer."""
         # A question naming a removed job (and no current one) is answered by code, with no
         # model call at all.
         named_gone = _names_in(question, [r.label for r in uploads.removed])
         if named_gone and not _names_in(question, [j.label for j in uploads.jobs]):
             return Answer(answer=REMOVED.format(label=named_gone[-1]))
 
+        # V11: an experience question searches the resume with the question itself, so its
+        # embedding starts now, beside the sort (about 0.6 s saved; wasted on other types,
+        # at a tiny cost).
+        if uploads.resume and search.needs_search(uploads.resume.text):
+            search.prefetch(question)
         try:
             sort = self.sorter(question, self.short_history(uploads), job_lists(uploads))
         except FormError as e:
@@ -168,7 +192,11 @@ class Chat:
                 job_label=facts.job_label,
             )
         try:
-            return self.answerer(question, self.history(uploads), facts)
+            got = self.answerer(question, self.history(uploads), facts)
+            if isinstance(got, Answer):
+                return got
+            yield from got  # a stream: the text as it arrives
+            return got.result
         except FormError as e:
             return Answer(
                 answer=str(e),
@@ -178,14 +206,26 @@ class Chat:
                 error=str(e),
             )
 
-    def ask(self, question: str, picked: str | None, uploads: Uploads, today: date) -> None:
-        """Answer, save both messages, and write one log line (V5)."""
+    def ask_stream(
+        self, question: str, picked: str | None, uploads: Uploads, today: date
+    ) -> Iterator[str]:
+        """Yield the answer text as it arrives. A fixed or non-streamed reply comes in one
+        piece. When done, both messages are saved and one log line is written (V5)."""
         question = question.strip()
         if not question:
             return
         started = time.perf_counter()
+        streamed = False
         with usage.meter() as used:
-            got = self.reply(question, picked, uploads, today)
+            steps = self._steps(question, picked, uploads, today)
+            while True:
+                try:
+                    piece = next(steps)
+                except StopIteration as done:
+                    got: Answer = done.value
+                    break
+                streamed = True
+                yield piece
         log_question(
             question_type=got.question_type,
             job_id=got.job_id[:12] if got.job_id else None,
@@ -199,3 +239,10 @@ class Chat:
         )
         self.messages.append(Message("user", question))
         self.messages.append(Message("assistant", got.answer, got))
+        if not streamed:
+            yield got.answer
+
+    def ask(self, question: str, picked: str | None, uploads: Uploads, today: date) -> None:
+        """Answer, save both messages, and write one log line (V5)."""
+        for _ in self.ask_stream(question, picked, uploads, today):
+            pass

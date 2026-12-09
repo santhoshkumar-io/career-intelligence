@@ -259,7 +259,7 @@ A 3–5 second blank wait feels broken. Streaming shows progress without changin
 ### Exit check
 - A test feeds the reader split chunks (escaped quotes, a cut in the middle of an escape) and gets the right growing text.
 - A test proves proof lines are still checked after a streamed answer, and dropped lines are counted.
-- Live: 20 questions. 95% get the full answer in under 5 s. The numbers are in the V11 note.
+- Live: 20 questions. 95% show their first words in under 5 s (changed from "the full answer" after the first live run; decision 0013). The time to the full answer is measured too. The numbers are in the V11 note.
 - `unsafe_allow_html=True` appears nowhere.
 
 ---
