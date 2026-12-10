@@ -23,7 +23,7 @@ from api import errors
 from api import schemas as s
 from api.body_limit import BodyLimit
 from api.responses import errors as errors_doc
-from api.routers import files, health, jobs, resume, sessions, state
+from api.routers import chat, files, health, jobs, resume, sessions, state
 from api.store import SessionStore
 from core import search
 from core.chat import Chat
@@ -72,12 +72,17 @@ TAGS = [
     },
     {"name": "Resume", "description": "Replace or remove the resume."},
     {"name": "Jobs", "description": "Remove a job post, or retry its match."},
+    {
+        "name": "Chat",
+        "description": "Ask about fit, skill gaps, experience and interview prep, with "
+        "answers streamed and proof-checked.",
+    },
     {"name": "Health", "description": "Is the API up? No session needed."},
 ]
 
 # Payloads of the streamed events: listed in the schema's components so clients can generate
 # types for them (the React app does, V17).
-EVENT_MODELS = [s.ProgressEvent, s.ScoredEvent]
+EVENT_MODELS = [s.ProgressEvent, s.ScoredEvent, s.DeltaEvent]
 
 
 def _with_event_schemas(app: FastAPI) -> Callable[[], dict[str, Any]]:
@@ -194,7 +199,7 @@ def create_app(
     app.add_middleware(BodyLimit)  # inside RequestId, so a 413 carries the request id
     app.add_middleware(RequestId)
     errors.install(app)
-    for router in (sessions, state, files, resume, jobs, health):
+    for router in (sessions, state, files, resume, jobs, chat, health):
         app.include_router(router.router, prefix=API_PREFIX)
     app.openapi = _with_event_schemas(app)  # type: ignore[method-assign]
     return app

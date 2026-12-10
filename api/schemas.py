@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.models import JobForm, ResumeForm, SkillMatch
+from core.models import Answer, JobForm, ResumeForm, SkillMatch
 
 ErrorCode = Literal[
     "bad_request",
@@ -246,3 +246,44 @@ class ScoredEvent(BaseModel):
     name: str
     card: ScoreCard
     matches: list[SkillMatch]
+
+
+# ---------- V16: chat ----------
+
+
+class Question(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [{"question": "Which job fits me best?", "job_id": None}]
+        }
+    )
+
+    question: str = Field(description="Up to 2,000 characters.")
+    job_id: str | None = Field(
+        default=None,
+        description="The job picked in the screen's job picker, or null for all jobs. A job "
+        "named in the question wins over this.",
+    )
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+    answer: Answer | None = Field(
+        description="Assistant messages: the finished answer with its proof lines, lists, "
+        "table and flags."
+    )
+    note: bool = Field(
+        description='true for a note from the app ("X was removed."), shown as a small '
+        "line, not a chat bubble."
+    )
+
+
+class ChatHistory(BaseModel):
+    messages: list[ChatMessage]
+
+
+class DeltaEvent(BaseModel):
+    """`event: delta`: the next piece of the answer text."""
+
+    text: str

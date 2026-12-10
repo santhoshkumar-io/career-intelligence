@@ -28,3 +28,5 @@ A third run happened while OpenAI was returning errors (one question took 62 s a
 **What it limits:**
 - The finished answer replaces the streamed one with a rerun. If a proof line is dropped, the user may notice the text settle once.
 - A slow API day pushes the first words past 5 s; nothing in the app can fix that. Making the full answer faster would mean a shorter answer or skipping the sorter, both of which cost quality. Not done.
+
+**Update (V16, 2026-12-10):** the answer now streams to the browser over Server-Sent Events from `POST /api/v1/chat/messages` (decision 0017). There are `delta` events with the text as `Chat.ask_stream` yields it, then one `done` event with the finished, proof-checked `Answer`. The extractor (`core/stream.py`) and `Chat.ask_stream` are unchanged; the API only passes the pieces on. As before, the finished answer can differ from the streamed text: a "not found" experience answer or an error shows its fixed text in place of what streamed. The React screen (V18) replaces the streamed text with the `done` answer, so there is no page rerun any more.

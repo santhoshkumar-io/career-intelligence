@@ -1584,6 +1584,253 @@
         }
       }
     },
+    "/api/v1/chat/messages": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "The chat so far",
+        "description": "User messages, finished answers (with proof lines, lists, table and flags) and notes from the app, oldest first. A new resume clears the chat; a removed job adds a note.",
+        "operationId": "getChat",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Ask a question",
+        "description": "Ask a question about fit, skill gaps, experience or interview prep. GPT answers only from the\nfiles' facts; code checks every quoted proof line against the resume and drops the ones it\ncan't find (`not_checked` counts them). Lists and tables in the answer are built by code.\n\nEach question uses one of the 100 questions per hour for this address. A refused question\n(429) is not saved, so the client can keep it in the box. Blank questions and questions over\n2,000 characters get 422.\n\n`job_id` is the job picked on the screen (null: all jobs). A job named in the question wins.\n\n**Streaming.** With `Accept: text/event-stream` the reply is a stream of Server-Sent Events:\n\n| Event | Data | When |\n| --- | --- | --- |\n| `delta` | `DeltaEvent` | the next piece of the answer text |\n| `done` | `Answer` | the finished answer: proof lines checked, lists, table, flags |\n| `error` | `ErrorBody` | only if something unexpected breaks mid-stream |\n\nA fixed reply (off-topic, a removed job, \"Which job?\", nothing uploaded yet) arrives as one\n`delta` then `done`. A model failure is not an HTTP error: it is a normal `done` whose answer\nhas `error` set, with a plain message.\n\nWithout that header the reply is the finished `Answer` as one JSON body.",
+        "operationId": "askQuestion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Question"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The finished answer, as JSON or as a stream of events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: delta\ndata: {\"text\": \"Your strongest match is \"}\n\nevent: delta\ndata: {\"text\": \"Data Engineer at Acme.\"}\n\nevent: done\ndata: {\"answer\": \"Your strongest match is Data Engineer at Acme.\", \"question_type\": \"compare\", \"proof_lines\": [], \"table\": […], …}\n\n"
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The upload or question limit for this address was reached. See `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before trying again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "You've reached 100 questions this hour. Try again in 12 minutes.",
+                    "retry_after_seconds": 720,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -1626,6 +1873,115 @@
   },
   "components": {
     "schemas": {
+      "Answer": {
+        "properties": {
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "question_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "skill_gaps",
+                  "experience",
+                  "interview_prep",
+                  "compare_jobs",
+                  "off_topic"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Type"
+          },
+          "proof_lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Proof Lines"
+          },
+          "not_found": {
+            "type": "boolean",
+            "title": "Not Found",
+            "default": false
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "partly": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Partly"
+          },
+          "table": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Table"
+          },
+          "not_checked": {
+            "type": "integer",
+            "title": "Not Checked",
+            "default": 0
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "job_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Label"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "search_fallback": {
+            "type": "boolean",
+            "title": "Search Fallback",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "answer"
+        ],
+        "title": "Answer",
+        "description": "One chat reply as the screen shows it.\n\n`question_type` comes from the sort step. `missing`, `partly` and `table` are built by\ncode from the saved match results and score cards, never by GPT."
+      },
       "AppState": {
         "properties": {
           "resume": {
@@ -1729,6 +2085,62 @@
         },
         "type": "object",
         "title": "Body_uploadFiles"
+      },
+      "ChatHistory": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "ChatHistory"
+      },
+      "ChatMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Answer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Assistant messages: the finished answer with its proof lines, lists, table and flags."
+          },
+          "note": {
+            "type": "boolean",
+            "title": "Note",
+            "description": "true for a note from the app (\"X was removed.\"), shown as a small line, not a chat bubble."
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "text",
+          "answer",
+          "note"
+        ],
+        "title": "ChatMessage"
       },
       "Constants": {
         "properties": {
@@ -2237,6 +2649,37 @@
         ],
         "title": "Project"
       },
+      "Question": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question",
+            "description": "Up to 2,000 characters."
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "The job picked in the screen's job picker, or null for all jobs. A job named in the question wins over this."
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "Question",
+        "examples": [
+          {
+            "question": "Which job fits me best?"
+          }
+        ]
+      },
       "RemovedJob": {
         "properties": {
           "job_id": {
@@ -2650,6 +3093,20 @@
         ],
         "title": "UploadResult"
       },
+      "DeltaEvent": {
+        "description": "`event: delta`: the next piece of the answer text.",
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "DeltaEvent",
+        "type": "object"
+      },
       "ProgressEvent": {
         "description": "`event: progress`: one step for one file. Stages in order: checked → form_done →\nmatched (job posts) → kept | ask | removed | failed.",
         "properties": {
@@ -2762,6 +3219,10 @@
     {
       "name": "Jobs",
       "description": "Remove a job post, or retry its match."
+    },
+    {
+      "name": "Chat",
+      "description": "Ask about fit, skill gaps, experience and interview prep, with answers streamed and proof-checked."
     },
     {
       "name": "Health",

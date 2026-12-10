@@ -385,3 +385,60 @@ def test_with_no_langsmith_key_nothing_is_traced(monkeypatch):
     with trace.span("question") as run:
         assert run.run is None
         run.tag("x")  # does nothing, raises nothing
+
+
+# ---------- V16: the same through the API ----------
+
+
+def api_run():
+    """Upload and ask every question through the HTTP API (streamed), on the real call paths
+    over the fake network. Returns the reply headers' request ids, in order."""
+    from fastapi.testclient import TestClient
+
+    from api.main import create_app
+    from api.sse import parse
+
+    with TestClient(create_app(warm_up=False)) as client:
+        sid = client.post("/api/v1/sessions").json()["session_id"]
+        h = {"X-Session-ID": sid}
+        files = [("resume", ("sample_resume.txt", (FIXTURES / "sample_resume.txt").read_bytes(),
+                             "text/plain"))]
+        files += [("jobs", (n, (FIXTURES / n).read_bytes(), "text/plain")) for n in JOBS]
+        got = client.post("/api/v1/files", headers={**h, "Accept": "text/event-stream"},
+                          files=files)
+        done = parse(got.text)[-1][1]
+        assert done["report"] == {"resume": [], "errors": [], "skipped": []}
+        assert len(done["state"]["fit"]) == 3
+        ids = [got.headers["X-Request-ID"]]
+        for question, _ in QUESTIONS:
+            reply = client.post("/api/v1/chat/messages", json={"question": question},
+                                headers={**h, "Accept": "text/event-stream"})
+            assert [e for e, _ in parse(reply.text)][-1] == "done"
+            ids.append(reply.headers["X-Request-ID"])
+        return sid, ids
+
+
+def test_through_the_api_one_line_per_call_plus_one_per_action(network):
+    """V16 exit check: through the API, one line per model call and one per action, each
+    action under the reply's X-Request-ID."""
+    sid, ids = api_run()
+    lines = read_lines()
+    calls = [x for x in lines if x["kind"] == "call"]
+    actions = [x for x in lines if x["kind"] == "action"]
+    assert len(calls) == len(network.sent)
+    assert [a["action"] for a in actions] == ["upload"] + ["question"] * len(QUESTIONS)
+    assert [a["request_id"] for a in actions] == ids
+    for action in actions:
+        mine = [c for c in calls if c["request_id"] == action["request_id"]]
+        assert action["model_calls"] == sum(c["tries"] for c in mine)
+    assert all(x["session_id"] == sid[:12] for x in lines)
+
+
+def test_through_the_api_the_log_holds_no_question_answer_or_resume_text(network):
+    api_run()
+    log = log_path().read_text(encoding="utf-8")
+    assert log.count("\n") > 10
+    resume_lines = [x.strip() for x in RESUME_TEXT.splitlines() if len(x.strip()) > 12]
+    answer = ANSWER.answer
+    for secret in [*SECRETS, *resume_lines, *(q for q, _ in QUESTIONS), answer, "sample_resume"]:
+        assert secret not in log, secret[:20]
