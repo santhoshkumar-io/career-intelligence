@@ -1,0 +1,417 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Career Intelligence Assistant API",
+    "description": "\nUpload one resume and up to 5 job posts, get a fit score for each job worked out by code, then\nask questions about fit, skill gaps, experience and interview prep. GPT reads and explains;\nPython code counts: no number in a reply comes from a model.\n\n**Sessions.** Call `POST /api/v1/sessions` first, then send the returned id in the\n`X-Session-ID` header on every call (use **Authorize** above). One session per browser tab.\nIt is cleared after 1 hour without a call; then every call returns `410 session_expired`, and\nthe client starts a new session. Only one change runs per session at a time: a second one gets\n`409 busy`.\n\n**Streaming.** Upload (`POST /files`) and questions (`POST /chat/messages`) can stream\nServer-Sent Events when the request has `Accept: text/event-stream`. Without that header they\nreturn the same final result as one JSON reply (that is what \"Try it out\" here uses).\n\n**Errors.** Every non-2xx reply has one shape:\n\n```json\n{\"error\": {\n  \"code\": \"rate_limited\",\n  \"message\": \"You've reached 100 questions this hour. Try again in 12 minutes.\",\n  \"retry_after_seconds\": 720,\n  \"request_id\": \"3f9a1c2b7d4e\"\n}}\n```\n\n`message` is plain text that can be shown to the user as it is. Every reply carries an\n`X-Request-ID` header; the same id is in the server's log lines.\n",
+    "version": "2.0.0"
+  },
+  "paths": {
+    "/api/v1/sessions": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Start a session",
+        "description": "Creates an empty session for one browser tab and returns its id. Send the id in the `X-Session-ID` header on every other call. The session and all its files and chat are cleared after 1 hour without a call.",
+        "operationId": "createSession",
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCreated"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/current": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Check the session",
+        "description": "Returns the session and how long it has left if left idle. Any call, this one included, resets the idle time.",
+        "operationId": "getSession",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Start over",
+        "description": "Clears the session at once: its files, scores, chat and search pieces. The rate limits are per address, so starting over doesn't reset them.",
+        "operationId": "deleteSession",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Is the API up?",
+        "description": "Returns `ok` when the API is serving. Makes no model call and needs no session. Used by the container health check.",
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorBody": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorBody",
+        "description": "Every non-2xx reply has exactly this body."
+      },
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "bad_request",
+              "not_found",
+              "busy",
+              "session_expired",
+              "too_large",
+              "invalid",
+              "rate_limited",
+              "internal"
+            ],
+            "title": "Code",
+            "description": "A fixed code the frontend can act on."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "A plain sentence that can be shown to the user as it is."
+          },
+          "retry_after_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Seconds",
+            "description": "Set with `rate_limited`: seconds until it can be tried again."
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id",
+            "description": "The same id as the `X-Request-ID` header and the log lines."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDetail"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "Health",
+        "examples": [
+          {
+            "status": "ok"
+          }
+        ]
+      },
+      "SessionCreated": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id",
+            "description": "Send it in the `X-Session-ID` header on every call."
+          },
+          "idle_seconds": {
+            "type": "integer",
+            "title": "Idle Seconds",
+            "description": "The session is cleared after this long without a call."
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "idle_seconds"
+        ],
+        "title": "SessionCreated",
+        "examples": [
+          {
+            "idle_seconds": 3600,
+            "session_id": "9f2c4e1a7b3d4c5e8f6a1b2c3d4e5f60"
+          }
+        ]
+      },
+      "SessionInfo": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "idle_seconds": {
+            "type": "integer",
+            "title": "Idle Seconds"
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "title": "Expires In Seconds",
+            "description": "Seconds left before it expires if left idle."
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "idle_seconds",
+          "expires_in_seconds"
+        ],
+        "title": "SessionInfo",
+        "examples": [
+          {
+            "expires_in_seconds": 3600,
+            "idle_seconds": 3600,
+            "session_id": "9f2c4e1a7b3d4c5e8f6a1b2c3d4e5f60"
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "SessionId": {
+        "type": "apiKey",
+        "description": "The id from `POST /api/v1/sessions`. One per browser tab.",
+        "in": "header",
+        "name": "X-Session-ID"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Sessions",
+      "description": "Start, check and clear a session (one per tab)."
+    },
+    {
+      "name": "Health",
+      "description": "Is the API up? No session needed."
+    }
+  ]
+}

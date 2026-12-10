@@ -7,3 +7,6 @@ python-dotenv==1.2.4
 PyYAML==6.0.4
 chromadb==1.5.9  # V7: vector search, in memory only (decision 0006)
 langsmith==0.16.10  # V12: optional tracing, inputs and outputs hidden (decision 0012)
+fastapi==0.166.0  # V14: the HTTP API in front of core/ (decision 0015)
+uvicorn[standard]==0.56.0  # V14: serves the API, one worker (sessions are in memory)
+python-multipart==0.0.34  # V15: file uploads over HTTP

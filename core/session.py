@@ -5,8 +5,8 @@ After IDLE_SECONDS without an action, the next rerun clears it all. No login, no
 between visits. No Streamlit here: the clock is passed in, so tests can move it.
 """
 
+import secrets
 from dataclasses import dataclass, field
-from uuid import uuid4
 
 IDLE_SECONDS = 60 * 60  # 1 hour
 EXPIRED = (
@@ -15,7 +15,8 @@ EXPIRED = (
 
 
 def new_id() -> str:
-    return uuid4().hex
+    """A random 128-bit id, as 32 hex characters (V14: it travels in a header)."""
+    return secrets.token_hex(16)
 
 
 @dataclass

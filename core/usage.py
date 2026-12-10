@@ -79,9 +79,12 @@ _current: ContextVar[Usage | None] = ContextVar("usage", default=None)
 
 
 @contextmanager
-def meter(session_id: str | None = None) -> Iterator[Usage]:
-    """Count everything inside as one user action, with its own request id."""
+def meter(session_id: str | None = None, request_id: str | None = None) -> Iterator[Usage]:
+    """Count everything inside as one user action, with its own request id (or the one given:
+    from V14 the API passes its X-Request-ID, so the reply header and the log lines match)."""
     u = Usage(session_id=session_id[:12] if session_id else None)
+    if request_id:
+        u.request_id = request_id
     token = _current.set(u)
     try:
         yield u
@@ -93,10 +96,12 @@ def meter(session_id: str | None = None) -> Iterator[Usage]:
 
 
 @contextmanager
-def action(name: str, session_id: str | None = None) -> Iterator[Usage]:
+def action(
+    name: str, session_id: str | None = None, request_id: str | None = None
+) -> Iterator[Usage]:
     """One user action (`upload`, `match`, `question`): a meter, and the parent LangSmith run
     that its model calls hang under when tracing is on. The caller writes the `action` line."""
-    with meter(session_id) as u:
+    with meter(session_id, request_id) as u:
         with trace.span(
             name, run_type="chain", request_id=u.request_id, session_id=u.session_id
         ) as run:
@@ -104,9 +109,9 @@ def action(name: str, session_id: str | None = None) -> Iterator[Usage]:
             yield u
 
 
-def refused(name: str, session_id: str | None = None) -> None:
+def refused(name: str, session_id: str | None = None, request_id: str | None = None) -> None:
     """A rate-limited action (V9): no model call, one `action` line, tagged in LangSmith."""
-    with action(name, session_id) as u:
+    with action(name, session_id, request_id) as u:
         u.run.tag("rate_limited")
         log_action(
             request_id=u.request_id,
