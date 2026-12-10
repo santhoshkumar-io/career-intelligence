@@ -1,6 +1,6 @@
 # UX notes
 
-One page on how the screen is laid out and why. Facts about the app as built. `TODO (Santhosh)` marks where his own reasoning goes.
+One page on how the screen is laid out and why. Facts about the app as built, and my reasoning behind them.
 
 ## Who and what for
 
@@ -10,7 +10,7 @@ A job seeker with one resume and a few job posts wants to know two things:
 
 No login. Files stay for 1 hour of inactivity in one browser tab. A refresh keeps them; closing the tab or "Start over" clears them.
 
-TODO (Santhosh): who you picture using this, and in what situation.
+I picture someone in the middle of a job search, with a handful of saved job posts open in other tabs, deciding which ones are worth applying to this week and what to say in the interview. They want a straight answer in a few minutes, with no account to create, and they want to see why the app says what it says before they trust it.
 
 ## The journey
 
@@ -28,7 +28,7 @@ TODO (Santhosh): who you picture using this, and in what situation.
 - **Narrow screens (below 1024 px, from 360 px):** two tabs, "Your fit" and "Chat". A "new" badge shows on the other tab when a card or an answer arrives there. Both tabs stay loaded, so switching never loses a half-typed question or a streaming answer. Below 640 px, the View and Remove buttons beside each file show only their icons (their full names stay for screen readers), so the file names have room.
 - **Header:** the app name, what's left this hour in plain words ("26 of 30 files and 94 of 100 questions left this hour"), and Start over.
 
-TODO (Santhosh): why the chat sits beside the cards rather than below them.
+The chat sits beside the cards because the questions are about the cards. A user reads a score, sees a missing skill, and asks about it. With the chat below the cards, they would scroll away from the number they're asking about, and back again to check the answer against it. Side by side, the score and the answer are on screen together, and "Ask about this job" only has to move focus, not the page.
 
 ## Main choices
 
@@ -45,4 +45,10 @@ TODO (Santhosh): why the chat sits beside the cards rather than below them.
   - `prefers-reduced-motion` turns off animation;
   - AA contrast.
 
-TODO (Santhosh): what you tried and dropped, and what you would test with real users first.
+**Tried and dropped.** Full "View" and "Remove" labels on every file on a phone: at 360 px they squeezed the file names until they were unreadable, so below 640 px they became icons, with the names kept for screen readers. Letting a closed dialog put focus wherever the browser chose: keyboard users lost their place, so focus now goes back to the button that opened it.
+
+**What I'd test with real users first:**
+1. whether people understand the score's three parts without help, and trust it more once they see the proof;
+2. whether they find "Try with sample files" and "Ask about this job" on their own;
+3. whether waiting about 7 seconds feels fine when they can watch each file's stage, or still feels slow;
+4. on a phone, whether the "new" badge is enough to send them to the other tab.

@@ -1,14 +1,10 @@
 # Career Intelligence Assistant
 
-## Demo videos
+## Demo video
 
-I recorded a walkthrough of the app, split into three parts:
+**[Watch the v2 demo on YouTube](https://youtu.be/bezEhEg_y7s)**: the React app and the API.
 
-1. [Part 1](https://www.loom.com/share/c7b9c740170c40558678f4a17edf39c7)
-2. [Part 2](https://www.loom.com/share/ad6b3ab674984bd6b8e9f1149a9db7bd)
-3. [Part 3](https://www.loom.com/share/9a0ca93c82b24fabade36f00f9c6d83c)
-
-TODO (Santhosh): re-record. These three videos show v1's screen (branch `main`, tag `v1`), not the React app below.
+The earlier walkthrough of v1's screen (branch `main`, tag `v1`) is in three parts: [Part 1](https://www.loom.com/share/c7b9c740170c40558678f4a17edf39c7), [Part 2](https://www.loom.com/share/ad6b3ab674984bd6b8e9f1149a9db7bd), [Part 3](https://www.loom.com/share/9a0ca93c82b24fabade36f00f9c6d83c).
 
 | First visit | Analysing | Scored |
 |---|---|---|
@@ -122,7 +118,7 @@ React 19 and TypeScript (strict), built with Vite, in `web/`.
 - **Accessibility:** keyboard-only use works end to end, dialogs trap and give back focus, one polite announcement when an answer finishes, scores have text equivalents, and colour is never the only signal. axe finds no issues, and Lighthouse accessibility scores 100.
 - **Safety:** file text is shown as text. `dangerouslySetInnerHTML` is banned by a lint rule, and Markdown is shown with raw HTML off. nginx sends a Content-Security-Policy allowing only same-origin scripts and connections.
 
-TODO (Santhosh): why React with an API rather than keeping v1's screen, in your own words, and what the reviewers' feedback changed in how you thought about the screen.
+**Why React with an API, rather than keeping v1's screen.** v1's screen and its logic ran in the same Python process, so the only way to use the app was that one screen. Putting an HTTP API in front of `core/` means anything can use it: the React app, Swagger, a test, or another product later. React then let me build the screen from small parts I can test one by one, and show work as it happens: each file's stage, each card as it's scored, each answer word by word. The reviewers' feedback changed how I thought about the screen. In v1 I started from the features and placed them on the page. In v2 I started from the journey, from arriving with nothing to asking a good question, and asked what the user needs to see at each step, what can go wrong there, and how to keep their work when it does.
 
 ## How I got here
 
@@ -177,7 +173,9 @@ Built in this order, one version at a time (notes in `docs/notes/v14.md` to `v20
 
 `core/` barely changed: an optional progress callback and a request id were added, and that's all. The API is a thin layer over it.
 
-TODO (Santhosh): what you learned moving from v1 to v2, and anything you'd do differently.
+**What I learned.** Keeping `core/` free of any web framework from day one paid off: swapping the whole screen changed only a progress callback and a request id in it. Streaming was the hardest part. The model call has to run start to finish in one worker thread, or the cost meter and the trace lose track of it between pieces. Generating the frontend's API types from the OpenAPI file meant a changed endpoint showed up as a type error, not a bug in the browser. Browser tests with axe caught a real problem the unit tests missed: focus was lost when a dialog closed.
+
+**What I'd do differently.** I'd design the API and the user's journey before building v1's screen, rather than retrofitting both. I'd also keep the full output of every test run, because one run during V19 failed once and I kept too little to tell why.
 
 ## RAG / LLM approach and decisions
 
@@ -216,7 +214,7 @@ Today the app answers one question well: *how well do I fit this job?* Most peop
 
 2. **Let people come back.** Coaching takes weeks, but today everything is wiped after an hour. So the next step is a login and a database that keeps each person's resumes, job posts, scores and progress. Resumes are personal, so they'd be encrypted, used only for that person, and deleted the moment they ask. With the data in a database instead of inside the app, I can also run more copies of the app as more people sign up.
 
-3. **Build a real front end.** Done in v2: a React app and a FastAPI layer in front of `core/` (see "The frontend" and "The API" above). TODO (Santhosh): what you'd do next on the screen.
+3. **Build a real front end.** Done in v2: a React app and a FastAPI layer in front of `core/` (see "The frontend" and "The API" above). Next on the screen: a side-by-side view of two jobs, a way to save or share an answer, and splitting the chat's Markdown code out of the first download so the app loads faster on a phone.
 
 4. **Make the score something people trust.** If people make career decisions from a number, it has to be fair. I'd cap the score when more than half the must-have skills are missing, so a pile of nice-to-haves can't make a weak fit look good. I'd also grow the test set with real, anonymised resumes and harder questions, and track answer quality over time, not just pass or fail.
 
