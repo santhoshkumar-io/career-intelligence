@@ -241,8 +241,12 @@ def test_no_unsafe_html_anywhere():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    files = [root / "app.py", *(root / "core").glob("*.py")]
-    assert not [f for f in files if "unsafe_allow_html" in f.read_text(encoding="utf-8")]
+    python = [*(root / "api").rglob("*.py"), *(root / "core").glob("*.py")]
+    assert not [f for f in python if "unsafe_allow_html" in f.read_text(encoding="utf-8")]
+    # The screen: React escapes text; raw HTML is never set (an ESLint rule bans it too).
+    screen = [*(root / "web" / "src").rglob("*.tsx"), *(root / "web" / "src").rglob("*.ts")]
+    assert screen
+    assert not [f for f in screen if "dangerouslySetInnerHTML" in f.read_text(encoding="utf-8")]
 
 
 # ---------- The question is embedded beside the sort ----------

@@ -1,4 +1,4 @@
-"""Sessions in memory (replaces Streamlit's session_state; decision 0015).
+"""Sessions in memory, one per browser tab (decision 0015).
 
 Each session holds what one browser tab owns: the core Session (id and last action), its
 Uploads, its Chat, and a lock so only one change runs at a time.

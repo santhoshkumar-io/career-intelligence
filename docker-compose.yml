@@ -1,13 +1,20 @@
-# V13: `docker compose up --build`, then open http://localhost:8501 (decision 0014).
+# V20 (decision 0018): `docker compose up --build`, then open http://localhost:8080
+# (Swagger: http://localhost:8080/api/docs). PORT=8600 docker compose up, if 8080 is taken.
 services:
-  app:
+  api:
     build: .
-    image: cia
-    ports:
-      - "${PORT:-8501}:8501"  # PORT=8600 docker compose up, if 8501 is taken
-    env_file: .env  # the keys; never copied into the image
+    image: cia-api
+    env_file: .env  # the keys; never copied into an image, and never given to web
+    environment:
+      # Trust X-Forwarded-For only from nginx, so the hourly limits see the real address.
+      FORWARDED_ALLOW_IPS: 172.30.83.10
+    expose:
+      - "8000"  # reachable from web only: not published on the host
     volumes:
       - logs:/app/logs  # logs/app.jsonl survives a restart or a rebuild
+    networks:
+      inside:
+        ipv4_address: 172.30.83.20
     restart: unless-stopped
     mem_limit: 1g
     healthcheck:
@@ -15,11 +22,37 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=4)"
       interval: 30s
       timeout: 5s
       start_period: 30s
       retries: 3
+
+  web:
+    build: ./web
+    image: cia-web
+    ports:
+      - "${PORT:-8080}:8080"
+    networks:
+      inside:
+        ipv4_address: 172.30.83.10
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+networks:
+  inside:
+    ipam:
+      config:
+        - subnet: 172.30.83.0/24  # fixed, so the API can name the one address it trusts
 
 volumes:
   logs:

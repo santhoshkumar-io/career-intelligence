@@ -7,7 +7,7 @@
   `upload` (forms, match, embeddings) retries 2 times, `chat` (sorter, answer) 1 time.
   The SDK backs off between tries, and never retries a refused key.
 
-No Streamlit here, and nothing here logs any text.
+No web framework here, and nothing here logs any text.
 """
 
 import asyncio

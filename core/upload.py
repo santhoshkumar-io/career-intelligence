@@ -1,6 +1,6 @@
 """Upload rules: which files the app takes, and what it keeps for the session.
 
-No Streamlit here. The screen hands files in and shows the messages that come back.
+No web framework here. The API hands files in and shows the messages that come back.
 Each kept file is checked twice for its type (word check, then GPT) and gets a filled form.
 """
 

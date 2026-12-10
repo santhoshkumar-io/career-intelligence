@@ -212,7 +212,7 @@ def test_only_core_llm_builds_an_openai_client():
     builds = re.compile(r"\bOpenAI\(|AsyncOpenAI\(")
     found = [
         str(path.relative_to(ROOT))
-        for path in [ROOT / "app.py", *sorted((ROOT / "core").glob("*.py"))]
+        for path in sorted([*(ROOT / "api").rglob("*.py"), *(ROOT / "core").glob("*.py")])
         if builds.search(path.read_text(encoding="utf-8"))
     ]
     assert found == [str(Path("core/llm.py"))]

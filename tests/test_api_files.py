@@ -410,3 +410,12 @@ def test_upload_log_line_carries_the_request_id(api):
     assert upload[-1]["request_id"] == got.headers["X-Request-ID"]
     calls = [x for x in lines if x["kind"] == "call"]
     assert calls == [] or all(x["request_id"] == got.headers["X-Request-ID"] for x in calls)
+
+
+def test_every_file_offered_counts_even_a_rejected_one(api):
+    # Was a test of v1's screen (V9). A job post in the resume box is turned away by the word
+    # check, but it was still offered, so it uses a slot like the job post beside it.
+    job_in_resume_box = ("resume", ("jd.txt", JOB_POST.encode(), "text/plain"))
+    got = api.upload([job_in_resume_box, *job_files(1)]).json()
+    assert got["report"]["resume"] and got["state"]["resume"] is None
+    assert got["state"]["limits"]["uploads_left"] == 28

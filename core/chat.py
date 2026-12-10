@@ -1,6 +1,6 @@
 """The chat: sort the question → find the facts → answer from the facts only.
 
-A fixed pipeline, not an agent loop (decision 0002). No Streamlit here.
+A fixed pipeline, not an agent loop (decision 0002). No web framework here.
 
 V11 (decision 0013): `ask_stream` yields the answer text as it arrives; `ask` is the same
 work without showing the text as it comes.

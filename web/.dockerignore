@@ -1,0 +1,16 @@
+# The web image needs only the source and the lockfile; it builds its own node_modules.
+node_modules/
+dist/
+e2e/
+test-results/
+playwright-report/
+lighthouse-report.*
+scripts/
+src/test/
+**/*.test.ts
+**/*.test.tsx
+.env
+.env.*
+*.local
+Dockerfile
+.dockerignore

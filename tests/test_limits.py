@@ -3,11 +3,11 @@
 import pytest
 
 from core import limits
-from core.forms import FormError
 from core.upload import Upload, Uploads, check_real_type
-from tests.fakes import FakeAnswerer, FakeFiller, FakeSorter
-from tests.test_app import RESUME, TXT, ask, jd, jobs_box, markdown, resume_box, start
-from tests.test_doc_type import JOB_POST
+from tests.fakes import FakeFiller
+from tests.test_doc_type import JOB_POST, RESUME
+
+TXT = "text/plain"
 
 EXE = b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff" + b"\x00" * 200  # a Windows program
 
@@ -25,9 +25,7 @@ def test_a_2001_word_resume_is_refused_before_any_model_call():
     filler = FakeFiller()
     up = Uploads(filler=filler)
     error = up.offer_resume(Upload("cv.txt", words(2001).encode()))
-    assert error == (
-        "cv.txt is too long (2,001 words). The limit is 2,000 words for a resume."
-    )
+    assert error == ("cv.txt is too long (2,001 words). The limit is 2,000 words for a resume.")
     assert filler.calls == 0 and up.resume is None
 
 
@@ -118,59 +116,3 @@ def test_a_refund_gives_the_slot_back():
 def test_unknown_address_is_local():
     assert limits.key_for(None) == "local"
     assert limits.key_for("10.0.0.1") == "10.0.0.1"
-
-
-# ---------- On the screen ----------
-
-
-class DownFiller(FakeFiller):
-    """OpenAI unreachable: every fill fails on our side."""
-
-    def fill_resume(self, text):
-        self.calls += 1
-        raise FormError("Couldn't reach OpenAI. Check the internet connection.", ours=True)
-
-    fill_job = fill_resume
-
-
-def test_the_101st_question_is_refused_on_screen_and_kept_for_the_user():
-    answerer, sorter = FakeAnswerer(), FakeSorter()
-    at = start(sorter=sorter, answerer=answerer)
-    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
-    limits.questions.take("local", 100)  # 100 questions already this hour
-    ask(at, "Do I know SQL?")
-    assert any(
-        e.value.startswith("You've reached 100 questions this hour. Try again in")
-        for e in at.error
-    )
-    assert sorter.calls == [] and answerer.calls == []  # no model call
-    assert [c.value for c in at.code] == ["Do I know SQL?"]  # the question is kept to copy
-    assert at.session_state["chat"].messages == []
-
-
-def test_the_31st_upload_is_refused_unread():
-    filler = FakeFiller()
-    at = start(filler=filler)
-    limits.uploads.take("local", 30)
-    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
-    assert any("You've reached 30 file uploads this hour" in e.value for e in at.error)
-    assert filler.calls == 0 and at.session_state["uploads"].resume is None
-
-
-def test_every_file_offered_counts_even_a_rejected_one():
-    at = start()
-    resume_box(at).upload("cv.pdf", EXE, "application/pdf").run()
-    assert "cv.pdf: this isn't a real PDF file." in [e.value for e in at.error]
-    jobs_box(at).set_value([jd(1), jd(2)]).run()
-    assert limits.uploads.used("local") == 3
-
-
-def test_a_file_that_failed_because_openai_was_down_does_not_use_a_slot():
-    filler = DownFiller()
-    at = start(filler=filler)
-    resume_box(at).upload("cv.txt", RESUME.encode(), TXT).run()
-    jobs_box(at).set_value([jd(1), jd(2)]).run()
-    assert filler.calls == 3
-    assert "Couldn't reach OpenAI" in "\n".join(e.value for e in at.error)
-    assert limits.uploads.used("local") == 0
-    assert "Couldn't reach OpenAI" not in markdown(at)

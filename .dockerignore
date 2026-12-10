@@ -1,4 +1,4 @@
-# Secrets and personal data never go into the image.
+# The API image. Secrets and personal data never go into it.
 .env
 .env.*
 !.env.example
@@ -6,13 +6,15 @@ logs/
 local_test_files/
 samples/
 
-# Not needed to run the app.
+# Not needed to run the API.
 .git/
 .gitignore
 tests/
 docs/
+web/
 README.md
 AGENTS.md
+plan-v2.md
 Dockerfile
 docker-compose.yml
 .dockerignore

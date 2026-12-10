@@ -1,8 +1,0 @@
-[server]
-# Matches core.upload.MAX_FILE_MB, so Streamlit refuses big files before they reach us.
-maxUploadSize = 5
-# V9: a closed tab's session is freed after this many seconds (decision 0008).
-disconnectedSessionTTL = 60
-
-[browser]
-gatherUsageStats = false

@@ -2,7 +2,7 @@
 
 Everything a tab owns (uploads, forms, matches, chat, its search pieces) hangs off the id.
 After IDLE_SECONDS without an action, the next rerun clears it all. No login, nothing saved
-between visits. No Streamlit here: the clock is passed in, so tests can move it.
+between visits. No web framework here: the clock is passed in, so tests can move it.
 """
 
 import secrets

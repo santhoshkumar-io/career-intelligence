@@ -6,7 +6,7 @@
   error) gets its slot back.
 
 In memory: the limits reset when the app restarts, and several app copies don't share them.
-Thread-safe, because Streamlit runs each tab in its own thread. No Streamlit here.
+Thread-safe, because the API runs requests in worker threads. No web framework here.
 """
 
 import math

@@ -24,7 +24,10 @@ GPT never makes a number that the app shows as a score, a year count or a total.
 
 ## Commands
 
-- Run: `streamlit run app.py`
-- Tests: `pytest`
-- Style check: `ruff check .`
-- Docker: `docker compose up --build` (then http://localhost:8501; logs: `docker compose logs`)
+- Run the API: `uvicorn api.main:app --port 8000` (Swagger: http://localhost:8000/api/docs)
+- Run the web app: `cd web && npm run dev` (http://localhost:5173; it passes `/api` to port 8000)
+- Python tests and style: `pytest && ruff check .`
+- Web checks (types, lint, format, unit tests, fresh API types): `cd web && npm run check`
+- Browser tests: `cd web && npm run e2e` (starts the API on fake models and Vite itself)
+- Accessibility score: `cd web && npm run lighthouse` (needs the API running)
+- Docker: `docker compose up --build` (then http://localhost:8080; logs: `docker compose logs`)

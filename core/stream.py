@@ -5,7 +5,7 @@ writes it a few characters at a time, and a chunk may end anywhere: inside the k
 and the letter after it, or halfway through a `\\u00e9`. `AnswerText.feed` takes each chunk and
 returns only the new, fully decoded text, holding back any part it can't decode yet.
 
-Plain Python, no Streamlit and no OpenAI. The finished reply is still checked by Pydantic
+Plain Python, no web framework and no OpenAI. The finished reply is still checked by Pydantic
 afterwards; this is only for showing the words as they come.
 """
 

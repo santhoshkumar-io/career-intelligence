@@ -1,6 +1,6 @@
 # 0014: The container
 
-**Status:** decided, 2026-12-09 (V13).
+**Status:** replaced by 0018 (V20: two containers, no Streamlit). Decided 2026-12-09 (V13).
 
 **Decided:**
 - **`docker compose up --build`** is the one command. One service, `app`, on port 8501 (`PORT=8600 docker compose up` if 8501 is taken on the host).

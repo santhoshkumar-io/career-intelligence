@@ -15,7 +15,7 @@ The results are saved by (resume id, job id), as before. A resume that turns out
 (wrong box, neither, the user keeps the old one) has its matches and search pieces dropped.
 Scores are still worked out by core/score.py from the saved matches.
 
-No Streamlit here. The screen calls `Uploads.offer(...)`, which runs `asyncio.run(run(...))`.
+No web framework here. The API calls `Uploads.offer(...)`, which runs `asyncio.run(run(...))`.
 """
 
 import asyncio

@@ -246,3 +246,13 @@ def test_sessions_never_see_each_others_chat(streaming):
     ask(streaming, "Tell me about my SQL experience")
     other = Api(streaming.client)
     assert other.get("/chat/messages").json()["messages"] == []
+
+
+def test_two_tabs_never_see_each_others_files_or_chat(streaming):
+    # Was a test of v1's screen (V9); the same promise, through the API.
+    ask(streaming, "Tell me about my SQL experience")
+    other = Api(streaming.client)
+    st = other.state()
+    assert st["resume"] is None and st["jobs"] == [] and st["fit"] == []
+    assert other.get("/chat/messages").json()["messages"] == []
+    assert len(streaming.get("/chat/messages").json()["messages"]) == 2

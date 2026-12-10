@@ -8,6 +8,16 @@ I recorded a walkthrough of the app, split into three parts:
 2. [Part 2](https://www.loom.com/share/ad6b3ab674984bd6b8e9f1149a9db7bd)
 3. [Part 3](https://www.loom.com/share/9a0ca93c82b24fabade36f00f9c6d83c)
 
+TODO (Santhosh): re-record. These three videos show v1's screen (branch `main`, tag `v1`), not the React app below.
+
+| First visit | Analysing | Scored |
+|---|---|---|
+| ![The first screen: three steps and "Try with sample files"](docs/screenshots/v20-empty.png) | ![Each file's stage live, and a card waiting for its match](docs/screenshots/v20-analysing.png) | ![Score cards, best first, with the breakdown](docs/screenshots/v20-scored.png) |
+
+| Chatting | On a phone | Swagger |
+|---|---|---|
+| ![A streamed answer with a quote from the resume](docs/screenshots/v20-chatting.png) | ![The phone layout, with "Your fit" and "Chat" tabs](docs/screenshots/v20-phone.png) | ![The API's Swagger page](docs/screenshots/v20-swagger.png) |
+
 ## How to run
 
 You need an OpenAI API key. Copy `.env.example` to `.env` and put the key after `OPENAI_API_KEY=`.
@@ -18,65 +28,101 @@ You need an OpenAI API key. Copy `.env.example` to `.env` and put the key after 
 docker compose up --build
 ```
 
-Then open http://localhost:8501. If that port is taken, run `PORT=8600 docker compose up --build` and open port 8600 instead.
+Then open http://localhost:8080 for the app, and http://localhost:8080/api/docs for the API (Swagger). If port 8080 is taken, run `PORT=8600 docker compose up --build` and use port 8600 instead.
 
-**Without Docker** (tested with Python 3.12):
+This starts two containers: `web` (nginx serving the React app and passing `/api/` on) and `api` (FastAPI). Only `web` is published; the key goes to `api` only.
+
+**Without Docker** (tested with Python 3.12 and Node 26), in two terminals:
 
 ```
 python -m venv .venv
 source .venv/bin/activate        # Windows (Git Bash): source .venv/Scripts/activate
                                  # Windows (PowerShell): .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-streamlit run app.py
+uvicorn api.main:app --port 8000
 ```
 
-**Try it with the sample files** in `samples/` (a made-up person):
-1. Upload `sample_resume.pdf` in the resume box.
-2. Upload the 3 job posts in the job posts box, in order: `job_1_backend.txt`, `job_2_data_engineer.txt`, `job_3_frontend.txt`.
-3. The score cards show #1 Backend Engineer 75.0, #2 Data Engineer 51.7 and #3 Senior Frontend Developer 23.8.
-4. Ask, for example: "What skills am I missing for Job #2?", "Compare all my jobs", "Tell me about my cloud work" or "Do I know Rust?".
+```
+cd web
+npm ci
+npm run dev                      # http://localhost:5173, passes /api to port 8000
+```
 
-**Tests and style check:**
+**Try it with the sample files:** press **Try with sample files** on the first screen. It sends the files in `samples/` (a made-up person) through the normal upload: `sample_resume.pdf` and 3 job posts.
+1. The score cards show Backend Engineer (Python) 75.0, Data Engineer 51.7 and Senior Frontend Developer about 24 (23.8 to 27.5 across runs: the skill matches come from GPT, so a borderline skill can flip; the score itself is code).
+2. Ask, for example: "What skills am I missing for the Data Engineer job?", "Compare all my jobs", "Tell me about my cloud work" or "Do I know Rust?". **Ask about this job** on a card picks that job for the chat.
+
+**Tests and checks:**
 
 ```
 pip install -r requirements-dev.txt
-pytest
+pytest                           # Python: offline tests with fake models, plus live ones
 ruff check .
+
+cd web
+npm run check                    # types, lint, format, unit tests, API types up to date
+npm run e2e                      # Playwright + axe at 1280 and 390 px, against the API on fake models
 ```
 
-Tests that call OpenAI are skipped, with the reason shown, when there is no key in `.env`.
+Tests that call OpenAI are skipped, with the reason shown, when there is no key in `.env`. The browser tests use the installed Chrome.
 
 ## How it works
 
-One Python program. Every request goes through the front gate first, and everything a tab owns sits in memory under that tab's ID and is deleted after an hour of no use.
+Three layers, and each talks only to the next: the React app calls the API over HTTP, the API calls `core/`, and `core/` holds all the logic (no web framework in it). Everything a browser tab owns sits in memory in the API under that tab's session id, and is deleted after an hour of no use.
 
 ```mermaid
 flowchart TB
-    tab["User's browser tab<br/>random ID per tab"]
-    subgraph app["One Python program"]
-        gate["Screen + front gate (Streamlit)<br/>per IP each hour: 100 questions, 30 uploads"]
-        upload["Upload steps<br/>checks, forms, matching"]
-        score["Score by code<br/>60 / 20 / 20 split"]
-        chat["Chat steps<br/>sorter, facts, answer"]
-        session["Session data<br/>files, forms, scores, chat"]
-        store["Search store (Chroma)<br/>resume parts, per tab"]
-        gate --> upload --> score --> chat
-        gate --> chat
-        upload -.-> session
+    tab["Browser tab<br/>React app, session id per tab"]
+    subgraph web["web container"]
+        nginx["nginx<br/>the built app, security headers<br/>/api/ passed on, streams unbuffered"]
+    end
+    subgraph api["api container (not published)"]
+        fastapi["FastAPI (api/)<br/>sessions, one error shape, limits per IP<br/>Server-Sent Events for progress and answers"]
+        subgraph core["core/ (plain Python)"]
+            upload["Upload steps<br/>checks, forms, matching"]
+            score["Score by code<br/>60 / 20 / 20 split"]
+            chat["Chat steps<br/>sorter, facts, answer, proof check"]
+            store["Search store (Chroma)<br/>resume parts, per tab, in memory"]
+        end
+        fastapi --> upload --> score
+        fastapi --> chat
         upload -.-> store
         chat -.-> store
     end
-    tab --> gate
+    tab --> nginx --> fastapi
     upload --> openai["OpenAI (3 models)<br/>30 s limit, automatic retries"]
     chat --> openai
-    app --> monitor["Monitoring<br/>local JSON log + LangSmith (optional)<br/>time, tokens, cost; no resume text"]
+    api --> monitor["Monitoring<br/>JSON log (volume) + LangSmith (optional)<br/>time, tokens, cost; no resume text"]
 ```
 
 **Upload:** code checks every file first (type, size, real content, word count). Then the resume form, the resume's search parts and all the job forms run at the same time, up to 7 calls at once. Each job's match starts as soon as its own form is back. Python works out the score.
 
 **Chat:** a small, cheap model sorts the question into one of 5 types: skill gaps, experience, interview prep, compare jobs or off-topic. Plain code then gathers the facts for that type, and the main model answers from those facts only. The answer streams in word by word. When it ends, every quote is checked against the resume, and the skill lists and comparison table are filled in by code.
 
-Measured on my machine: a full upload of 1 resume + 5 job posts takes 7 to 12 seconds. In chat, the first words show after about 3 seconds and the full answer after about 4.5. A full upload costs about $0.014 and a question about $0.0015, so a session with 10 questions is around 3 cents.
+Measured on my machine, through the Docker containers (V20): a full upload of 1 resume + 5 job posts takes 7.0 to 7.8 seconds, and the first score card shows after about 5. In chat, over 20 test questions, the first words show after 3.0 seconds (median; 95% within 3.3) and the full answer after 4.3 (95% within 5.4). A full upload costs about $0.014 and a question about $0.0015, so a session with 10 questions is around 3 cents.
+
+## The API
+
+FastAPI, documented at **`/api/docs`** (Swagger, with "Try it out") and `/api/redoc`. The schema is also in [`docs/openapi.json`](docs/openapi.json), and a test fails if it is out of date.
+
+- **Sessions.** `POST /api/v1/sessions` returns an id; every other call sends it in the `X-Session-ID` header. One session per browser tab, cleared after 1 hour without a call (then `410 session_expired`). Only one change runs per session at a time; a second one gets `409 busy`.
+- **Endpoints:** state (`GET /state`), files (upload, retry, remove, view the text read), the questions the app sometimes asks ("Is this your resume?", "Replace your resume?"), jobs (remove, match again) and chat (`GET`/`POST /chat/messages`). Every change returns the whole state, so the screen never has to guess.
+- **One error shape** for every non-2xx reply: `{"error": {"code", "message", "retry_after_seconds", "request_id"}}`. `message` is plain text that can go straight on screen. Every reply has an `X-Request-ID` header, and the same id is in the log lines.
+- **Streaming.** `POST /files` and `POST /chat/messages` stream Server-Sent Events when asked with `Accept: text/event-stream`: `progress` for each file's stage, `scored` as each job's card is ready, then `done` with the final state; for questions, `delta` pieces of text, then `done` with the checked answer. Without that header they return one JSON reply.
+- **Limits:** 30 file uploads and 100 questions per hour per address, `429` with `Retry-After`. Files up to 5 MB each, 32 MB per request.
+
+## The frontend
+
+React 19 and TypeScript (strict), built with Vite, in `web/`.
+
+- **Structure:** one folder per feature in `web/src/features/` (`upload`, `fit`, `files`, `chat`, `session`, `start`, `layout`, `state`), each with its components and hooks. Small UI parts in `src/components/ui/` are built on Radix (shadcn/ui style) and styled with Tailwind.
+- **State:** the server's state is the truth. TanStack Query holds it; every change replaces it with the state the API returns. Live progress and streamed answers are kept apart until their `done` replaces them, so nothing jumps or shows twice.
+- **API types are generated** from `docs/openapi.json` (`npm run gen:api`), never written by hand. One small client adds the session header, reads the error shape and reads Server-Sent Events from a `fetch` POST.
+- **UX choices** (more in [`docs/ux-notes.md`](docs/ux-notes.md)): a first screen with 3 steps and sample files; work shown as it happens (each file's stage, each card as it's scored, answers word by word); asking before anything that loses work; plain words (no "session", "token" or "API" on screen); and below 1024 px, "Your fit" and "Chat" tabs with a "new" badge.
+- **Accessibility:** keyboard-only use works end to end, dialogs trap and give back focus, one polite announcement when an answer finishes, scores have text equivalents, and colour is never the only signal. axe finds no issues, and Lighthouse accessibility scores 100.
+- **Safety:** file text is shown as text. `dangerouslySetInnerHTML` is banned by a lint rule, and Markdown is shown with raw HTML off. nginx sends a Content-Security-Policy allowing only same-origin scripts and connections.
+
+TODO (Santhosh): why React with an API rather than keeping v1's screen, in your own words, and what the reviewers' feedback changed in how you thought about the screen.
 
 ## How I got here
 
@@ -117,6 +163,22 @@ Then I changed the plan. I'd left the vector database out at the start, but I wa
 To test the search, I added 5 open questions, such as "Tell me about my cloud work", each with the piece that should come back. The right piece was in the top 3 for 4 of the 5. The one miss was still answered correctly, because the resume form is always sent too. All the earlier tests still pass.
 
 
+## Version 2: an API and a React screen
+
+Reviewers liked the error handling in v1 and asked for three things: a real HTTP API with Swagger docs, a screen built from components, and a design around the user's journey. v1 stays on `main` (tag `v1`); v2 is on branch `v2`.
+
+Built in this order, one version at a time (notes in `docs/notes/v14.md` to `v20.md`):
+1. **The API base:** sessions per tab, one error shape, request ids, health, Swagger.
+2. **Files and scores over HTTP:** every upload flow from v1, with live progress streamed.
+3. **Chat over HTTP:** answers streamed word by word, still proof-checked at the end.
+4. **The React app:** upload and score cards first, then the chat.
+5. **A UX and accessibility pass:** first run, sample files, phone layout, keyboard, every edge state, and browser tests.
+6. **Two containers, and v1's screen removed.**
+
+`core/` barely changed: an optional progress callback and a request id were added, and that's all. The API is a thin layer over it.
+
+TODO (Santhosh): what you learned moving from v1 to v2, and anything you'd do differently.
+
 ## RAG / LLM approach and decisions
 
 The one rule I kept throughout: **GPT reads and explains, Python counts.** No score, year count or total on screen comes from the model. Each choice below has a short decision record in `docs/decisions/`.
@@ -129,20 +191,21 @@ The one rule I kept throughout: **GPT reads and explains, Python counts.** No sc
 | **Orchestration** | LangChain, LlamaIndex, LangGraph, an agent loop | **Plain Python, a fixed pipeline:** sort, gather facts, answer, check. It's about four steps, so a framework would hide more than it helps, and the prompts stay easy to read. An agent loop only pays off with many tools. (0002) |
 | **Prompt and context** | Sending everything every time | One prompt file per step in `prompts/`. Fixed instructions go first so prompt caching works, and the changing data goes last. Uploaded text always sits between start and end markers. Chat sends only the facts for that question type: the top 3 resume parts, the saved match results and the code-built score table, plus the last 6 messages. |
 | **Guardrails** | Trusting the model's own judgement | Uploaded text is treated as data, never instructions, and copies of the markers are stripped out. Files are checked by code before any model call. Every reply must fit a Pydantic schema. Every quote must really be in the resume, or it's dropped. Off-topic questions get a fixed reply. Answers are shown as Markdown with HTML off. There are rate limits per IP. |
-| **Quality** | Eyeballing answers | 23 test questions with expected answers run against the real API. The quote check counts dropped quotes on every answer, and the search test checks that the right resume part lands in the top 3. Around 330 offline tests use fake models. |
+| **Quality** | Eyeballing answers | 23 test questions with expected answers run against the real API. The quote check counts dropped quotes on every answer, and the search test checks that the right resume part lands in the top 3. About 370 offline Python tests use fake models; the React app has 60 unit tests and Playwright runs (with axe) against the real API on fake models. |
 | **Observability** | Langfuse, OpenTelemetry, LangSmith's `wrap_openai` | A rotating JSON log with one line per model call and one per user action (tokens, cost, time, retries, error type), plus optional **LangSmith** traces where each action is the parent of its calls. No question, answer, resume text, email or phone number goes into either. (0005, 0012) |
 
 ## Taking it to production on AWS
 
-Today it's one container with everything in memory, which is fine for a demo but not for real traffic. This is what I'd change:
+Today it's two containers on one machine with everything in memory, which is fine for a demo but not for real traffic. This is what I'd change:
 
-- **Run it:** the same Docker image on **ECS Fargate** behind an **Application Load Balancer** with HTTPS (ACM certificate). Turn on sticky sessions, because Streamlit keeps a websocket open per tab.
-- **Shared state, so it can scale out:** move sessions, rate limits and the per-tab form cache to **ElastiCache (Redis)** with a 1-hour expiry. Move vectors to a managed store, either **OpenSearch** or **Aurora PostgreSQL with pgvector**, keyed by session and deleted on expiry. Then any number of containers can serve any tab.
-- **Autoscaling:** scale the ECS service on CPU and on the number of open connections. The model calls are I/O-bound, so a few small tasks go a long way.
-- **Secrets:** keep the OpenAI and LangSmith keys in **Secrets Manager**, injected into the task at start-up. No `.env` in production.
-- **Edge protection:** **AWS WAF** on the load balancer for IP rate limits and bot rules, on top of the app's own limits.
+- **The screen:** the built React app is plain static files, so it goes to **S3** behind **CloudFront** (HTTPS with an ACM certificate, the same security headers as nginx sets today, cached at the edge). `/api/*` on the same CloudFront domain is passed to the API, so the browser still sees one origin and no CORS is needed.
+- **The API:** the same Docker image on **ECS Fargate** behind an **Application Load Balancer**. Answers and upload progress are Server-Sent Events over plain HTTP, so there are no websockets and no sticky sessions once the state is shared. The load balancer's idle timeout must be longer than the slowest upload.
+- **Shared state, so it can scale out:** move sessions, rate limits and the per-tab form cache to **ElastiCache (Redis)** with a 1-hour expiry. Move vectors to a managed store, either **OpenSearch** or **Aurora PostgreSQL with pgvector**, keyed by session and deleted on expiry. Then any number of API containers can serve any tab, and the "one worker" rule goes away.
+- **Autoscaling:** scale the ECS service on CPU and on the number of open requests. The model calls are I/O-bound, so a few small tasks go a long way.
+- **Secrets:** keep the OpenAI and LangSmith keys in **Secrets Manager**, injected into the API task at start-up. No `.env` in production, and nothing secret in the static files.
+- **Edge protection:** **AWS WAF** on CloudFront for IP rate limits and bot rules, on top of the API's own limits.
 - **Logs and alerts:** ship the JSON lines to **CloudWatch Logs**, with metric filters for p95 answer time, error rate and cost per hour, and alarms on each. Add an **AWS Budgets** alert on OpenAI spend.
-- **Release safely:** CI runs ruff, the offline tests and an image scan, pushes to **ECR**, and deploys with a rolling update. Run the live test questions before each model or prompt change.
+- **Release safely:** CI runs ruff, the offline tests, `npm run check`, Playwright and an image scan, then pushes the API image to **ECR** and the static files to S3, and deploys with a rolling update. Run the live test questions before each model or prompt change.
 - **One place for model calls:** route them through **Bedrock** or an LLM gateway, so models can be swapped and quotas managed in one place.
 
 ## What I'd do with more time
@@ -153,7 +216,7 @@ Today the app answers one question well: *how well do I fit this job?* Most peop
 
 2. **Let people come back.** Coaching takes weeks, but today everything is wiped after an hour. So the next step is a login and a database that keeps each person's resumes, job posts, scores and progress. Resumes are personal, so they'd be encrypted, used only for that person, and deleted the moment they ask. With the data in a database instead of inside the app, I can also run more copies of the app as more people sign up.
 
-3. **Build a real front end.** Streamlit was the fastest way to build and test the idea, but a product people use every week needs a proper web app (React or Next.js) and an API behind it (FastAPI). This is easier than it sounds, because all the logic in `core/` already runs without Streamlit, so only the screen changes. It also gives full control over the design, works better on phones, and lets the front end and the back end grow on their own.
+3. **Build a real front end.** Done in v2: a React app and a FastAPI layer in front of `core/` (see "The frontend" and "The API" above). TODO (Santhosh): what you'd do next on the screen.
 
 4. **Make the score something people trust.** If people make career decisions from a number, it has to be fair. I'd cap the score when more than half the must-have skills are missing, so a pile of nice-to-haves can't make a weak fit look good. I'd also grow the test set with real, anonymised resumes and harder questions, and track answer quality over time, not just pass or fail.
 
