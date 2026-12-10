@@ -9,6 +9,7 @@ run use the fakes in tests/fakes.py.
 
 import asyncio
 import contextlib
+import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -19,7 +20,10 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api import errors
-from api.routers import health, sessions
+from api import schemas as s
+from api.body_limit import BodyLimit
+from api.responses import errors as errors_doc
+from api.routers import files, health, jobs, resume, sessions, state
 from api.store import SessionStore
 from core import search
 from core.chat import Chat
@@ -61,8 +65,57 @@ return the same final result as one JSON reply (that is what "Try it out" here u
 
 TAGS = [
     {"name": "Sessions", "description": "Start, check and clear a session (one per tab)."},
+    {
+        "name": "Files",
+        "description": "Upload a resume and job posts, follow their progress, see the whole "
+        "screen's state, and answer \"Is this…?\" questions.",
+    },
+    {"name": "Resume", "description": "Replace or remove the resume."},
+    {"name": "Jobs", "description": "Remove a job post, or retry its match."},
     {"name": "Health", "description": "Is the API up? No session needed."},
 ]
+
+# Payloads of the streamed events: listed in the schema's components so clients can generate
+# types for them (the React app does, V17).
+EVENT_MODELS = [s.ProgressEvent, s.ScoredEvent]
+
+
+def _with_event_schemas(app: FastAPI) -> Callable[[], dict[str, Any]]:
+    from pydantic.json_schema import models_json_schema
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = FastAPI.openapi(app)
+        _, extra = models_json_schema(
+            [(m, "serialization") for m in EVENT_MODELS],
+            ref_template="#/components/schemas/{model}",
+        )
+        components = schema.setdefault("components", {}).setdefault("schemas", {})
+        for name, body in extra.get("$defs", {}).items():
+            components.setdefault(name, body)
+        # FastAPI documents its own 422 shape on routes that take parameters: use ours.
+        ours = errors_doc(422)[422]
+        for ops in schema["paths"].values():
+            for op in ops.values():
+                reply = op["responses"].get("422")
+                if reply and "HTTPValidationError" in json.dumps(reply):
+                    op["responses"]["422"] = {
+                        "description": ours["description"],
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/ErrorBody"},
+                                "example": ours["content"]["application/json"]["example"],
+                            }
+                        },
+                    }
+        if "HTTPValidationError" not in json.dumps(schema["paths"]):
+            components.pop("HTTPValidationError", None)
+            components.pop("ValidationError", None)
+        app.openapi_schema = schema
+        return schema
+
+    return openapi
 
 
 class RequestId:
@@ -138,10 +191,12 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.store = store
+    app.add_middleware(BodyLimit)  # inside RequestId, so a 413 carries the request id
     app.add_middleware(RequestId)
     errors.install(app)
-    app.include_router(sessions.router, prefix=API_PREFIX)
-    app.include_router(health.router, prefix=API_PREFIX)
+    for router in (sessions, state, files, resume, jobs, health):
+        app.include_router(router.router, prefix=API_PREFIX)
+    app.openapi = _with_event_schemas(app)  # type: ignore[method-assign]
     return app
 
 

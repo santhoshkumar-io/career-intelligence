@@ -25,3 +25,5 @@
 - **Per session instead of per address:** a refresh would reset it.
 - **Counting only accepted files:** free probing of the checks.
 - **A token-bucket library:** a sliding window of timestamps is about 40 lines and easy to test.
+
+**Update (V15, 2026-12-10):** the limits now apply through the API, with the same rules: every file offered takes a slot before any work; the whole batch is refunded when it's refused (too many job posts); files that failed on our side are refunded after the run; a refusal is 429 `rate_limited` with a `Retry-After` header and the same message. The address is the connection's (`request.client.host`). Behind nginx (V20), uvicorn's `--proxy-headers` reads `X-Forwarded-For`, trusted **only** from the proxy's address (`--forwarded-allow-ips`), never from any client. In development, Vite's proxy connects from 127.0.0.1, so everyone shares one key there.

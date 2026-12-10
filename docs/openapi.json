@@ -209,6 +209,1381 @@
         ]
       }
     },
+    "/api/v1/state": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "The whole screen",
+        "description": "Everything the screen shows, in one reply: the resume and job posts with their forms, files waiting on a question, failed files, each job's score card with skill-by-skill proof (best first), removed job labels, the limits left this hour, and the app's fixed limits. Every change returns this same shape.",
+        "operationId": "getState",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      }
+    },
+    "/api/v1/files": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Upload a resume and job posts",
+        "description": "Upload a resume and/or job posts in one go: `resume` (0 or 1 file) and `jobs` (0 to 5 files),\nPDF or .txt, under 5 MB each. Every file offered uses one of the 30 uploads per hour for this\naddress; a file that fails on our side (OpenAI unreachable, a timeout) gets its slot back.\n\nCode checks every file first (type, size, real file type, length, copies, the right box). Then\nthe forms are filled and each job post is matched against the resume, all at once.\n\nProblems with single files are **not** HTTP errors: they come back in `report` with a 200,\nbecause the rest of the batch still went through. Too many job posts refuses the whole batch\n(422 `too_many_jobs`) and uses no slots.\n\n**Streaming.** With `Accept: text/event-stream` the reply is a stream of Server-Sent Events:\n\n| Event | Data | When |\n| --- | --- | --- |\n| `progress` | `ProgressEvent` | each step of each file (see below) |\n| `scored` | `ScoredEvent` | a job post's score card, as soon as it can be worked out |\n| `done` | `UploadResult` | the end: the report and the whole state (always the one to keep) |\n| `error` | `ErrorBody` | only if something unexpected breaks mid-stream |\n\nA file's `progress` stages, in order: `checked` → `form_done` → `matched` (job posts only) →\none of `kept`, `ask`, `removed` or `failed`.\n\nWithout that header the reply is the `UploadResult` as one JSON body.",
+        "operationId": "uploadFiles",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadFiles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The report and the whole state, as JSON or as a stream of events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResult"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: progress\ndata: {\"file_id\": \"4be1…\", \"name\": \"backend.txt\", \"box\": \"jobs\", \"stage\": \"checked\", \"message\": null}\n\nevent: scored\ndata: {\"job_id\": \"4be1…\", \"name\": \"backend.txt\", \"card\": {\"total\": 72.5, …}, \"matches\": […]}\n\nevent: done\ndata: {\"report\": {\"resume\": [], \"errors\": [], \"skipped\": []}, \"state\": {…}}\n\n"
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over 32 MB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_large",
+                    "message": "The upload is too large. Send at most 32 MB at once.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The upload or question limit for this address was reached. See `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before trying again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "You've reached 100 questions this hour. Try again in 12 minutes.",
+                    "retry_after_seconds": 720,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/retry": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Retry a failed file",
+        "description": "Tries again to read a file whose form couldn't be filled (it is in `state.failed`). Uses one upload slot, given back if it fails on our side again.",
+        "operationId": "retryFile",
+        "security": [
+          {
+            "SessionId": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A file's id, from the state.",
+              "title": "File Id"
+            },
+            "description": "A file's id, from the state."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The upload or question limit for this address was reached. See `Retry-After`.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "You've reached 100 questions this hour. Try again in 12 minutes.",
+                    "retry_after_seconds": 720,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before trying again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "retry_after_seconds": null,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/{file_id}": {
+      "delete": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Drop a failed file",
+        "description": "Removes a file whose form couldn't be filled, instead of retrying it. Frees its job post slot.",
+        "operationId": "dropFailedFile",
+        "security": [
+          {
+            "SessionId": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A file's id, from the state.",
+              "title": "File Id"
+            },
+            "description": "A file's id, from the state."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "retry_after_seconds": null,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/{file_id}/text": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "What the app read from a file",
+        "description": "The plain text the app read from a kept file: the resume, a resume waiting on a question, a job post, or a file waiting on \"Is this…?\".",
+        "operationId": "getFileText",
+        "security": [
+          {
+            "SessionId": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A file's id, from the state.",
+              "title": "File Id"
+            },
+            "description": "A file's id, from the state."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileText"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "retry_after_seconds": null,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/unsure/{file_id}": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Answer \"Is this your resume?\" / \"Is this a job post?\"",
+        "description": "For a file in `state.unsure`: `keep: true` keeps it in the box it was put in (and matches it), `keep: false` removes it.",
+        "operationId": "answerUnsure",
+        "security": [
+          {
+            "SessionId": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A file's id, from the state.",
+              "title": "File Id"
+            },
+            "description": "A file's id, from the state."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsureAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resume/replacement": {
+      "post": {
+        "tags": [
+          "Resume"
+        ],
+        "summary": "Answer \"Replace your current resume?\"",
+        "description": "When `state.pending_resume` is set: `accept: true` makes it the resume (the chat is cleared and the job posts are matched again), `accept: false` keeps the current one.",
+        "operationId": "answerReplacement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacementAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      }
+    },
+    "/api/v1/resume": {
+      "delete": {
+        "tags": [
+          "Resume"
+        ],
+        "summary": "Remove the resume",
+        "description": "Removes the resume (and one waiting on a question). The chat is cleared; job posts stay.",
+        "operationId": "removeResume",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionId": []
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}": {
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Remove a job post",
+        "description": "Removes a job post. Its label is remembered: the chat gets a note that it was removed, and a question about it gets a fixed reply with no model call.",
+        "operationId": "removeJob",
+        "security": [
+          {
+            "SessionId": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A job post's id, from the state.",
+              "title": "Job Id"
+            },
+            "description": "A job post's id, from the state."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "retry_after_seconds": null,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/match": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Retry a failed match",
+        "description": "Matches the resume against this job post again, after a match failed (the fit row has an `error`). The score is worked out by code from the new match.",
+        "operationId": "retryMatch",
+        "security": [
+          {
+            "SessionId": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A job post's id, from the state.",
+              "title": "Job Id"
+            },
+            "description": "A job post's id, from the state."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "This request isn't valid.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session id is unknown or expired (1 hour idle). Create a new session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "session_expired",
+                    "message": "Your session was cleared after 1 hour without activity. Please upload your files again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file or job in this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Not found.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is running for this session.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "busy",
+                    "message": "Another change is still running. Please wait for it to finish.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something unexpected broke. The message never includes details.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "internal",
+                    "message": "Something went wrong on our side. Please try again.",
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid",
+                    "message": "This request isn't valid. Check: question.",
+                    "retry_after_seconds": null,
+                    "request_id": "3f9a1c2b7d4e"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -251,6 +1626,166 @@
   },
   "components": {
     "schemas": {
+      "AppState": {
+        "properties": {
+          "resume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeptFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_resume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeptFile"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A new resume waiting on \"Replace your current resume?\"."
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/KeptFile"
+            },
+            "type": "array",
+            "title": "Jobs"
+          },
+          "unsure": {
+            "items": {
+              "$ref": "#/components/schemas/UnsureFile"
+            },
+            "type": "array",
+            "title": "Unsure"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/FailedFile"
+            },
+            "type": "array",
+            "title": "Failed"
+          },
+          "fit": {
+            "items": {
+              "$ref": "#/components/schemas/FitRow"
+            },
+            "type": "array",
+            "title": "Fit",
+            "description": "Best score first. Empty until there is a resume and a job post."
+          },
+          "removed_jobs": {
+            "items": {
+              "$ref": "#/components/schemas/RemovedJob"
+            },
+            "type": "array",
+            "title": "Removed Jobs"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "constants": {
+            "$ref": "#/components/schemas/Constants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resume",
+          "pending_resume",
+          "jobs",
+          "unsure",
+          "failed",
+          "fit",
+          "removed_jobs",
+          "limits",
+          "constants"
+        ],
+        "title": "AppState",
+        "description": "The whole screen in one reply. Every change returns it, so the client never guesses."
+      },
+      "Body_uploadFiles": {
+        "properties": {
+          "resume": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Resume",
+            "description": "Your resume: one PDF or .txt file."
+          },
+          "jobs": {
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Jobs",
+            "description": "Up to 5 job posts: PDF or .txt files."
+          }
+        },
+        "type": "object",
+        "title": "Body_uploadFiles"
+      },
+      "Constants": {
+        "properties": {
+          "max_job_posts": {
+            "type": "integer",
+            "title": "Max Job Posts"
+          },
+          "max_file_mb": {
+            "type": "integer",
+            "title": "Max File Mb"
+          },
+          "allowed_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Types"
+          },
+          "max_words_resume": {
+            "type": "integer",
+            "title": "Max Words Resume"
+          },
+          "max_words_job": {
+            "type": "integer",
+            "title": "Max Words Job"
+          },
+          "max_question_chars": {
+            "type": "integer",
+            "title": "Max Question Chars"
+          },
+          "must_points": {
+            "type": "integer",
+            "title": "Must Points"
+          },
+          "nice_points": {
+            "type": "integer",
+            "title": "Nice Points"
+          },
+          "years_points": {
+            "type": "integer",
+            "title": "Years Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_job_posts",
+          "max_file_mb",
+          "allowed_types",
+          "max_words_resume",
+          "max_words_job",
+          "max_question_chars",
+          "must_points",
+          "nice_points",
+          "years_points"
+        ],
+        "title": "Constants"
+      },
       "ErrorBody": {
         "properties": {
           "error": {
@@ -270,6 +1805,7 @@
             "type": "string",
             "enum": [
               "bad_request",
+              "too_many_jobs",
               "not_found",
               "busy",
               "session_expired",
@@ -318,6 +1854,119 @@
         ],
         "title": "ErrorDetail"
       },
+      "FailedFile": {
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "title": "File Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "box": {
+            "type": "string",
+            "enum": [
+              "resume",
+              "jobs"
+            ],
+            "title": "Box"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_id",
+          "name",
+          "box",
+          "message"
+        ],
+        "title": "FailedFile",
+        "description": "A file whose form couldn't be filled (for example OpenAI was unreachable). Retry it or\ndrop it."
+      },
+      "FileText": {
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "title": "File Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "words": {
+            "type": "integer",
+            "title": "Words"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The plain text the app read from the file."
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_id",
+          "name",
+          "words",
+          "text"
+        ],
+        "title": "FileText"
+      },
+      "FitRow": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoreCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SkillMatch"
+            },
+            "type": "array",
+            "title": "Matches"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Set when matching failed: retry with POST /jobs/{job_id}/match."
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "label",
+          "card",
+          "matches",
+          "error"
+        ],
+        "title": "FitRow",
+        "description": "One job post's fit: its score card and skill-by-skill matches, or why it has none."
+      },
       "Health": {
         "properties": {
           "status": {
@@ -336,6 +1985,452 @@
             "status": "ok"
           }
         ]
+      },
+      "JobEntry": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "Job title as written, or null if not given"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company",
+            "description": "Company name as written, or null if not given"
+          },
+          "start": {
+            "type": "string",
+            "title": "Start",
+            "description": "Start date: \"YYYY-MM\", or \"YYYY\" if no month is written"
+          },
+          "end": {
+            "type": "string",
+            "title": "End",
+            "description": "End date: \"YYYY-MM\", \"YYYY\", or \"present\""
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "One or two sentences on what the person did there"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "company",
+          "start",
+          "end",
+          "summary"
+        ],
+        "title": "JobEntry"
+      },
+      "JobForm": {
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "enum": [
+              "resume",
+              "job_post",
+              "other"
+            ],
+            "title": "Document Type",
+            "description": "What this document really is"
+          },
+          "type_reason": {
+            "type": "string",
+            "title": "Type Reason",
+            "description": "One short sentence: why that document_type"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "The job title, or null if not given"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company",
+            "description": "The hiring company, or null if not given"
+          },
+          "must_have": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Must Have",
+            "description": "Skills the post says are required"
+          },
+          "nice_to_have": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Nice To Have",
+            "description": "Skills the post calls a plus or preferred"
+          },
+          "years_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Years Needed",
+            "description": "Minimum years of experience asked for, or null if not stated"
+          },
+          "duties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Duties",
+            "description": "What the person will do, one item per duty"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_type",
+          "type_reason",
+          "title",
+          "company",
+          "must_have",
+          "nice_to_have",
+          "years_needed",
+          "duties"
+        ],
+        "title": "JobForm"
+      },
+      "KeptFile": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The file's id: the same file always gets the same id."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "words": {
+            "type": "integer",
+            "title": "Words",
+            "description": "Words read from the file."
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label",
+            "description": "Job posts only: a fixed name such as \"Data Engineer at Acme\", kept while the job is kept."
+          },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumeForm"
+              },
+              {
+                "$ref": "#/components/schemas/JobForm"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "words",
+          "form"
+        ],
+        "title": "KeptFile",
+        "description": "A file the app has read and kept, with the form GPT filled from it (no full text: see\n`GET /files/{file_id}/text`)."
+      },
+      "Limits": {
+        "properties": {
+          "uploads_left": {
+            "type": "integer",
+            "title": "Uploads Left"
+          },
+          "uploads_per_hour": {
+            "type": "integer",
+            "title": "Uploads Per Hour"
+          },
+          "questions_left": {
+            "type": "integer",
+            "title": "Questions Left"
+          },
+          "questions_per_hour": {
+            "type": "integer",
+            "title": "Questions Per Hour"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uploads_left",
+          "uploads_per_hour",
+          "questions_left",
+          "questions_per_hour"
+        ],
+        "title": "Limits",
+        "description": "What's left this hour for the caller's address."
+      },
+      "Project": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "skills": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skills"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "summary",
+          "skills"
+        ],
+        "title": "Project"
+      },
+      "RemovedJob": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "label"
+        ],
+        "title": "RemovedJob"
+      },
+      "ReplacementAnswer": {
+        "properties": {
+          "accept": {
+            "type": "boolean",
+            "title": "Accept",
+            "description": "true: replace the current resume. false: keep it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "accept"
+        ],
+        "title": "ReplacementAnswer",
+        "examples": [
+          {
+            "accept": true
+          }
+        ]
+      },
+      "ResumeForm": {
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "enum": [
+              "resume",
+              "job_post",
+              "other"
+            ],
+            "title": "Document Type",
+            "description": "What this document really is"
+          },
+          "type_reason": {
+            "type": "string",
+            "title": "Type Reason",
+            "description": "One short sentence: why that document_type"
+          },
+          "skills": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skills",
+            "description": "Skills written in the document, as written"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobEntry"
+            },
+            "type": "array",
+            "title": "Jobs"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/Project"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "education": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Education",
+            "description": "One line per degree or course, as written"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_type",
+          "type_reason",
+          "skills",
+          "jobs",
+          "projects",
+          "education"
+        ],
+        "title": "ResumeForm"
+      },
+      "ScoreCard": {
+        "properties": {
+          "total": {
+            "type": "number",
+            "title": "Total",
+            "description": "Out of 100: always must + nice + years_points."
+          },
+          "must": {
+            "type": "number",
+            "title": "Must",
+            "description": "Out of `must_points` (60)."
+          },
+          "nice": {
+            "type": "number",
+            "title": "Nice",
+            "description": "Out of `nice_points` (20)."
+          },
+          "years_points": {
+            "type": "number",
+            "title": "Years Points",
+            "description": "Out of `years_points_max` (20)."
+          },
+          "must_points": {
+            "type": "integer",
+            "title": "Must Points"
+          },
+          "nice_points": {
+            "type": "integer",
+            "title": "Nice Points"
+          },
+          "years_points_max": {
+            "type": "integer",
+            "title": "Years Points Max"
+          },
+          "your_years": {
+            "type": "number",
+            "title": "Your Years"
+          },
+          "years_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Years Needed",
+            "description": "null when the job post states none."
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "partly": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Partly"
+          },
+          "not_checked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Checked",
+            "description": "Skills counted as missing because their proof line wasn't found in the resume, or proved nothing on its own."
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "must",
+          "nice",
+          "years_points",
+          "must_points",
+          "nice_points",
+          "years_points_max",
+          "your_years",
+          "years_needed",
+          "missing",
+          "partly",
+          "not_checked",
+          "notes"
+        ],
+        "title": "ScoreCard",
+        "description": "Worked out by code from the saved skill matches, never by GPT."
       },
       "SessionCreated": {
         "properties": {
@@ -393,6 +2488,253 @@
             "session_id": "9f2c4e1a7b3d4c5e8f6a1b2c3d4e5f60"
           }
         ]
+      },
+      "SkillMatch": {
+        "properties": {
+          "skill": {
+            "type": "string",
+            "title": "Skill"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "must",
+              "nice"
+            ],
+            "title": "Kind"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "partly",
+              "no"
+            ],
+            "title": "Verdict"
+          },
+          "proof": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proof"
+          },
+          "not_checked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Checked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "skill",
+          "kind",
+          "verdict"
+        ],
+        "title": "SkillMatch",
+        "description": "One job skill after the code's rules have been applied. What the score reads."
+      },
+      "UnsureAnswer": {
+        "properties": {
+          "keep": {
+            "type": "boolean",
+            "title": "Keep",
+            "description": "true: yes, keep it in its box. false: remove it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "keep"
+        ],
+        "title": "UnsureAnswer",
+        "examples": [
+          {
+            "keep": true
+          }
+        ]
+      },
+      "UnsureFile": {
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/KeptFile"
+          },
+          "box": {
+            "type": "string",
+            "enum": [
+              "resume",
+              "jobs"
+            ],
+            "title": "Box",
+            "description": "The box the file was put in."
+          },
+          "question": {
+            "type": "string",
+            "title": "Question",
+            "description": "\"Is this your resume?\" or \"Is this a job post?\""
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "GPT's reason for what it thinks the file is."
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "box",
+          "question",
+          "reason"
+        ],
+        "title": "UnsureFile",
+        "description": "The word check and GPT disagree on what this file is: ask the user."
+      },
+      "UploadReport": {
+        "properties": {
+          "resume": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Resume",
+            "description": "Problems with the resume (show as errors)."
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors",
+            "description": "Job posts that couldn't be read or filled (show as errors)."
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped",
+            "description": "Copies and files in the wrong box (show as warnings)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "resume",
+          "errors",
+          "skipped"
+        ],
+        "title": "UploadReport",
+        "description": "Messages about single files. These are not HTTP errors: the rest of the batch still\nwent through."
+      },
+      "UploadResult": {
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/UploadReport"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AppState"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report",
+          "state"
+        ],
+        "title": "UploadResult"
+      },
+      "ProgressEvent": {
+        "description": "`event: progress`: one step for one file. Stages in order: checked → form_done →\nmatched (job posts) → kept | ask | removed | failed.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "box": {
+            "enum": [
+              "resume",
+              "jobs"
+            ],
+            "title": "Box",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "checked",
+              "form_done",
+              "matched",
+              "kept",
+              "ask",
+              "removed",
+              "failed"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For removed and failed files: why. For a failed match: its error.",
+            "title": "Message"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "box",
+          "stage",
+          "message"
+        ],
+        "title": "ProgressEvent",
+        "type": "object"
+      },
+      "ScoredEvent": {
+        "description": "`event: scored`: a job post's score card, as soon as its match is done. The final\nstate in `done` is always the one to keep.",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "card": {
+            "$ref": "#/components/schemas/ScoreCard"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SkillMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "name",
+          "card",
+          "matches"
+        ],
+        "title": "ScoredEvent",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -408,6 +2750,18 @@
     {
       "name": "Sessions",
       "description": "Start, check and clear a session (one per tab)."
+    },
+    {
+      "name": "Files",
+      "description": "Upload a resume and job posts, follow their progress, see the whole screen's state, and answer \"Is this…?\" questions."
+    },
+    {
+      "name": "Resume",
+      "description": "Replace or remove the resume."
+    },
+    {
+      "name": "Jobs",
+      "description": "Remove a job post, or retry its match."
     },
     {
       "name": "Health",

@@ -72,6 +72,37 @@ def models_for(up: "Uploads") -> Models:
     )
 
 
+# ---------- Progress, for a screen that shows each file as it goes (V15) ----------
+
+Stage = Literal["checked", "form_done", "matched", "kept", "ask", "removed", "failed"]
+
+
+@dataclass(frozen=True)
+class Progress:
+    """One step for one file. `message` is the user-facing text for removed or failed files,
+    and the match error for a `matched` that failed."""
+
+    stage: Stage
+    box: Box
+    file_id: str
+    name: str
+    message: str | None = None
+
+
+OnEvent = Callable[[Progress], None] | None
+
+
+def tell(on_event: OnEvent, *args: Any, **kwargs: Any) -> None:
+    """Pass a Progress to the callback, if there is one. A broken callback never breaks the
+    upload: progress is only for show."""
+    if on_event is None:
+        return
+    try:
+        on_event(Progress(*args, **kwargs))
+    except Exception:
+        pass
+
+
 # ---------- What the pipeline works on and returns ----------
 
 
@@ -144,6 +175,7 @@ async def run(
     jobs: list[Checked],
     models: Models,
     limit: int | None = None,
+    on_event: OnEvent = None,
 ) -> tuple[Outcome | None, list[Outcome]]:
     """Fill every form at once; match each job as soon as its form is back."""
     from core.upload import KeptFile, neither_message, wrong_box_message
@@ -162,7 +194,7 @@ async def run(
     else:
         target = None
 
-    async def match(job_id: str, form: JobForm) -> None:
+    async def match(job_id: str, name: str, form: JobForm) -> None:
         if target is None:
             return
         pair = (target[0], job_id)
@@ -171,8 +203,10 @@ async def run(
         try:
             up.matches[pair] = await call(models.match_job, target[1], form)
             up.match_errors.pop(pair, None)
+            tell(on_event, "matched", "jobs", job_id, name)
         except FormError as e:
             up.match_errors[pair] = str(e)
+            tell(on_event, "matched", "jobs", job_id, name, str(e))
 
     async def form_for(c: Checked) -> Outcome:
         cached = up.forms.get(c.upload.id)  # the same file again this session: no new call
@@ -185,6 +219,7 @@ async def run(
                 up.forms[c.upload.id] = form
         except FormError as e:
             return Outcome(c.box, c.upload, "failed", f"{c.upload.name}: {e}", ours=e.ours)
+        tell(on_event, "form_done", c.box, c.upload.id, c.upload.name)
         kept = KeptFile(c.upload.name, c.upload.id, c.text, form)
         decided = decide(c.box, c.word, form.document_type)
         if decided == "wrong_box":
@@ -196,7 +231,7 @@ async def run(
     async def job_chain(c: Checked) -> Outcome:
         outcome = await form_for(c)
         if outcome.kind == "keep" and isinstance(outcome.kept.form, JobForm):
-            await match(c.upload.id, outcome.kept.form)  # right after its own form
+            await match(c.upload.id, c.upload.name, outcome.kept.form)  # right after its form
         return outcome
 
     async def embed_pieces(c: Checked) -> None:
@@ -215,7 +250,7 @@ async def run(
         tasks.append(form_for(resume))
         tasks.append(embed_pieces(resume))
         # Job posts already kept are matched against the new resume straight away.
-        tasks += [match(j.id, j.form) for j in up.jobs if isinstance(j.form, JobForm)]
+        tasks += [match(j.id, j.name, j.form) for j in up.jobs if isinstance(j.form, JobForm)]
     try:
         done = await asyncio.gather(*tasks)
     finally:
@@ -225,7 +260,9 @@ async def run(
     return resume_outcome, job_outcomes
 
 
-async def match_missing(up: "Uploads", models: Models, limit: int | None = None) -> None:
+async def match_missing(
+    up: "Uploads", models: Models, limit: int | None = None, on_event: OnEvent = None
+) -> None:
     """Match every kept job the current resume hasn't been matched against, all at once."""
     if up.resume is None:
         return
@@ -237,8 +274,10 @@ async def match_missing(up: "Uploads", models: Models, limit: int | None = None)
         try:
             async with gate:
                 up.matches[pair] = await models.match_job(resume.text, job.form)
+            tell(on_event, "matched", "jobs", job.id, job.name)
         except FormError as e:
             up.match_errors[pair] = str(e)
+            tell(on_event, "matched", "jobs", job.id, job.name, str(e))
 
     try:
         await asyncio.gather(*(one(j) for j in up.to_match()))

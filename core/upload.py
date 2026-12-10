@@ -20,7 +20,7 @@ from core.score import ScoreCard, score
 from core.session import new_id
 
 if TYPE_CHECKING:
-    from core.pipeline import Report
+    from core.pipeline import OnEvent, Report
 
 ALLOWED_TYPES = ("pdf", "txt")
 MAX_FILE_MB = 5
@@ -219,14 +219,26 @@ class Uploads:
 
     # ---------- Taking files in (V10: all at once) ----------
 
-    def offer(self, resume: Upload | None = None, jobs: list[Upload] | None = None) -> "Report":
+    def offer(
+        self,
+        resume: Upload | None = None,
+        jobs: list[Upload] | None = None,
+        *,
+        on_event: "OnEvent" = None,
+        request_id: str | None = None,
+    ) -> "Report":
         """Take a resume and/or a batch of job posts in one go.
 
         Code checks run first for every file. Then the forms, the resume's search pieces and
         the matches run at the same time (core/pipeline.py). Too many job posts → the whole
         batch is refused unread.
+
+        `on_event` gets a pipeline.Progress for each step of each file (V15: the API streams
+        them). `request_id` is used for the log lines (V14: the API's X-Request-ID).
         """
         from core import pipeline
+
+        tell = pipeline.tell
 
         jobs = list(jobs or [])
         report = pipeline.Report()
@@ -243,33 +255,41 @@ class Uploads:
             same = ids.get(resume.id)
             if same and same != "your resume":
                 report.resume.append(f"{resume.name} is the same file as {same}.")
+                tell(on_event, "removed", "resume", resume.id, resume.name, report.resume[-1])
             elif not same:
                 got = pipeline.check(self, "resume", resume)
                 if isinstance(got, pipeline.Outcome):
                     report.resume.append(got.message)
+                    stage = "removed" if got.kind == "removed" else "failed"
+                    tell(on_event, stage, "resume", resume.id, resume.name, got.message)
                 else:
                     resume_checked = got
                     ids[resume.id] = "your resume"
+                    tell(on_event, "checked", "resume", resume.id, resume.name)
         job_checked = []
         for upload in jobs:
             same = ids.get(upload.id)
             if same:
                 copy = f"{upload.name} is the same file as {same}, so it was removed."
                 report.skipped.append(copy)
+                tell(on_event, "removed", "jobs", upload.id, upload.name, copy)
                 continue
             got = pipeline.check(self, "jobs", upload)
             if isinstance(got, pipeline.Outcome):
                 (report.errors if got.kind == "error" else report.skipped).append(got.message)
+                stage = "failed" if got.kind == "error" else "removed"
+                tell(on_event, stage, "jobs", upload.id, upload.name, got.message)
                 continue
             ids[upload.id] = upload.name
             job_checked.append(got)
+            tell(on_event, "checked", "jobs", upload.id, upload.name)
 
         if resume_checked is None and not job_checked:
             return report
         models = pipeline.models_for(self)
-        with usage.action("upload", self.session_id) as used:  # V12: one action line
+        with usage.action("upload", self.session_id, request_id) as used:  # V12: one line
             resume_out, job_outs = asyncio.run(
-                pipeline.run(self, resume_checked, job_checked, models)
+                pipeline.run(self, resume_checked, job_checked, models, on_event=on_event)
             )
             outs = [o for o in [resume_out, *job_outs] if o is not None]
             failed = sum(o.kind in ("error", "failed") for o in outs)
@@ -288,6 +308,9 @@ class Uploads:
                 failed=failed,
             )
         self._apply(resume_out, job_outs, report)
+        for out in [o for o in [resume_out, *job_outs] if o is not None]:
+            stage = {"keep": "kept", "ask": "ask", "removed": "removed"}.get(out.kind, "failed")
+            tell(on_event, stage, out.box, out.upload.id, out.upload.name, out.message)
         return report
 
     def _apply(self, resume_out, job_outs, report) -> None:
@@ -324,16 +347,23 @@ class Uploads:
         self.match_errors = {k: v for k, v in self.match_errors.items() if k[0] != resume_id}
         search.drop(self.session_id, resume_id)
 
-    def retry_failed(self, file_id: str) -> "Report":
+    def retry_failed(
+        self,
+        file_id: str,
+        *,
+        on_event: "OnEvent" = None,
+        request_id: str | None = None,
+    ) -> "Report":
         """Retry a file whose form failed."""
         found = next((f for f in self.failed if f.upload.id == file_id), None)
         if found is None:
             from core.pipeline import Report
 
             return Report()
+        given = {"on_event": on_event, "request_id": request_id}
         if found.box == "resume":
-            return self.offer(resume=found.upload)
-        return self.offer(jobs=[found.upload])
+            return self.offer(resume=found.upload, **given)
+        return self.offer(jobs=[found.upload], **given)
 
     def drop_failed(self, file_id: str) -> None:
         self.failed = [f for f in self.failed if f.upload.id != file_id]
@@ -448,7 +478,9 @@ class Uploads:
         done = self.matches.keys() | self.match_errors.keys()
         return [j for j in self.jobs if (self.resume.id, j.id) not in done]
 
-    def run_matches(self) -> None:
+    def run_matches(
+        self, *, on_event: "OnEvent" = None, request_id: str | None = None
+    ) -> None:
         """Match every job post that still needs it, all at once (V10). Results for resumes and
         jobs that are gone are dropped; a resume waiting on a question keeps its results."""
         from core import pipeline
@@ -464,8 +496,9 @@ class Uploads:
         self.matches = {k: v for k, v in self.matches.items() if live(k)}
         self.match_errors = {k: v for k, v in self.match_errors.items() if live(k)}
         if self.to_match():
-            with usage.action("match", self.session_id) as used:  # V12: one action line
-                asyncio.run(pipeline.match_missing(self, pipeline.models_for(self)))
+            with usage.action("match", self.session_id, request_id) as used:  # V12: one line
+                models = pipeline.models_for(self)
+                asyncio.run(pipeline.match_missing(self, models, on_event=on_event))
                 log_action(
                     request_id=used.request_id,
                     session_id=used.session_id,

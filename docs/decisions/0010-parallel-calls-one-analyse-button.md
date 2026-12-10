@@ -36,3 +36,5 @@
 - **Threads instead of asyncio:** fine for 11 calls, but the SDK's async client gives clean time limits and cancellation.
 - **Waiting for every form, then matching all:** simpler, but it adds the slowest form's time to every match.
 - **Showing each score as it arrives:** Streamlit reruns the whole page, so this needs a fragment or a background thread. Not needed to meet 30 s.
+
+**Update (V15, 2026-12-10):** "showing each score as it arrives" is now done. `Uploads.offer` and `pipeline.run` take an optional `on_event` callback (default `None` changes nothing), fired for each file at `checked`, `form_done`, `matched`, then `kept`, `ask`, `removed` or `failed`. The API streams these to the browser (decision 0017), and sends each job's score card as soon as its match and the resume's form are both known. The card is worked out by `core.score.score`, the same function `fit()` uses. No card is streamed early for a new resume that would replace the current one.

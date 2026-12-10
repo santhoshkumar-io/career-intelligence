@@ -206,15 +206,21 @@ class Chat:
             )
 
     def ask_stream(
-        self, question: str, picked: str | None, uploads: Uploads, today: date
+        self,
+        question: str,
+        picked: str | None,
+        uploads: Uploads,
+        today: date,
+        request_id: str | None = None,
     ) -> Iterator[str]:
         """Yield the answer text as it arrives. A fixed or non-streamed reply comes in one
-        piece. When done, both messages are saved and one log line is written (V5)."""
+        piece. When done, both messages are saved and one log line is written (V5).
+        `request_id` is used for the log lines (V14: the API's X-Request-ID)."""
         question = question.strip()
         if not question:
             return
         streamed = False
-        with usage.action("question", uploads.session_id) as used:
+        with usage.action("question", uploads.session_id, request_id) as used:
             steps = self._steps(question, picked, uploads, today)
             while True:
                 try:

@@ -95,8 +95,17 @@ def install(app: FastAPI) -> None:
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
         return error_response(request, 422, "invalid", _validation_message(exc))
 
+    def too_large(request: Request) -> JSONResponse | None:
+        if getattr(request.state, "too_large", False):  # set by api/body_limit.py
+            from api.body_limit import TOO_LARGE
+
+            return error_response(request, 413, "too_large", TOO_LARGE)
+        return None
+
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        if (big := too_large(request)) is not None:
+            return big
         code = STATUS_CODE.get(exc.status_code)
         if code is None:
             return error_response(request, 500, "internal", INTERNAL)
@@ -105,6 +114,8 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def internal(request: Request, exc: Exception) -> JSONResponse:
+        if (big := too_large(request)) is not None:
+            return big
         # The class name only: an exception's text can hold file or resume content.
         log.error("internal error: %s (request %s)", type(exc).__name__, request_id(request))
         return error_response(request, 500, "internal", INTERNAL)
