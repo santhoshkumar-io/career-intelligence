@@ -1,6 +1,7 @@
 import { HelpCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { AppState } from '@/api/types'
+import { useToast } from '@/components/toast/toast-context'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { FailedFileRow } from './FailedFileRow'
@@ -14,6 +15,7 @@ type Actions = ReturnType<typeof useFileActions>
  * and can be put off) and failed files (Retry or Remove). */
 export function PendingQuestions({ state, actions }: { state: AppState; actions: Actions }) {
   const [putOff, setPutOff] = useState<Set<string>>(new Set())
+  const { toast } = useToast()
   const unsure = state.unsure[0] ?? null
   const replace = state.pending_resume && state.resume ? state.pending_resume : null
   const unsureKey = unsure ? `unsure:${unsure.file.id}` : null
@@ -73,7 +75,16 @@ export function PendingQuestions({ state, actions }: { state: AppState; actions:
         item={unsure}
         open={current === unsureKey && unsureKey !== null && !putOff.has(unsureKey)}
         onOpenChange={(open) => !open && later(unsureKey)()}
-        onAnswer={(keep) => unsure && actions.answerUnsure.mutate({ fileId: unsure.file.id, keep })}
+        onAnswer={(keep) =>
+          unsure &&
+          actions.answerUnsure.mutate(
+            { fileId: unsure.file.id, keep },
+            {
+              onSuccess: () =>
+                toast(keep ? `${unsure.file.name} was added.` : `${unsure.file.name} was removed.`),
+            },
+          )
+        }
         pending={actions.answerUnsure.isPending}
       />
       {replace && state.resume && (
@@ -82,7 +93,16 @@ export function PendingQuestions({ state, actions }: { state: AppState; actions:
           onOpenChange={(open) => !open && later(replaceKey)()}
           current={state.resume.name}
           next={replace.name}
-          onAnswer={(accept) => actions.answerReplacement.mutate(accept)}
+          onAnswer={(accept) =>
+            actions.answerReplacement.mutate(accept, {
+              onSuccess: () =>
+                toast(
+                  accept
+                    ? 'Your resume was replaced. The chat starts fresh.'
+                    : 'Kept your current resume.',
+                ),
+            })
+          }
           pending={actions.answerReplacement.isPending}
         />
       )}

@@ -5,15 +5,21 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ChatPanel } from '@/features/chat/ChatPanel'
 import { KeptFiles } from '@/features/files/KeptFiles'
 import { FitList } from '@/features/fit/FitList'
+import { fitRows } from '@/features/fit/rows'
+import { MobileTabs } from '@/features/layout/MobileTabs'
+import { panelId, tabId, type Tab } from '@/features/layout/tabs'
 import { SessionExpiredBanner } from '@/features/session/SessionExpiredBanner'
+import { FirstRunGuide } from '@/features/start/FirstRunGuide'
 import { useAppState } from '@/features/state/useAppState'
 import { PendingQuestions } from '@/features/upload/PendingQuestions'
 import { UploadPanel } from '@/features/upload/UploadPanel'
 import { useFileActions } from '@/features/upload/useFileActions'
 import { useUploadFiles } from '@/features/upload/useUploadFiles'
+import { cn } from '@/lib/utils'
 import { Header } from './Header'
 
-/** Two panels: files and fit on the left, the chat on the right. */
+/** Two panels: files and fit on the left, the chat on the right. Below 1024 px they become
+ * two tabs; both stay loaded, so switching never loses a typed question or a streaming answer. */
 export function App() {
   const state = useAppState()
   const uploader = useUploadFiles()
@@ -22,12 +28,45 @@ export function App() {
   const [pickedJob, setPickedJob] = useState<string | null>(null)
   const questionBox = useRef<HTMLTextAreaElement>(null)
   const focusQuestion = () => questionBox.current?.focus()
+  const [tab, setTab] = useState<Tab>('fit')
+
+  // "new" badges: something arrived on the tab that isn't showing.
+  const cards = state.data
+    ? fitRows(state.data, uploader.run.liveCards).filter((r) => r.card).length
+    : 0
+  const [seenCards, setSeenCards] = useState(0)
+  if (tab === 'fit' && seenCards !== cards) setSeenCards(cards)
+  const [answers, setAnswers] = useState(0)
+  const [seenAnswers, setSeenAnswers] = useState(0)
+  if (tab === 'chat' && seenAnswers !== answers) setSeenAnswers(answers)
+  const isNew = { fit: cards > seenCards, chat: answers > seenAnswers }
 
   function ask(jobId: string) {
     setPickedJob(jobId)
-    questionBox.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
-    focusQuestion()
+    setTab('chat')
+    // After the chat tab is showing (on a phone).
+    setTimeout(() => {
+      questionBox.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      focusQuestion()
+    }, 0)
   }
+
+  const s = state.data
+  const firstRun =
+    s &&
+    !uploader.run.running &&
+    !s.resume &&
+    !s.pending_resume &&
+    s.jobs.length === 0 &&
+    s.unsure.length === 0 &&
+    s.failed.length === 0
+
+  const panel = (t: Tab) => ({
+    id: panelId(t),
+    role: 'tabpanel',
+    'aria-labelledby': tabId(t),
+    className: cn('min-w-0', tab !== t && 'max-lg:hidden'),
+  })
 
   return (
     <div className="min-h-screen bg-bg text-ink">
@@ -37,49 +76,60 @@ export function App() {
       >
         Skip to the main content
       </a>
-      <Header state={state.data} busy={uploader.run.running} />
-      <main id="main" className="mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-[3fr_2fr]">
-        <div className="flex min-w-0 flex-col gap-4">
-          <SessionExpiredBanner />
-          {state.error && (
-            <Alert
-              tone="error"
-              action={
-                <Button size="sm" variant="secondary" onClick={() => void state.refetch()}>
-                  Try again
-                </Button>
-              }
-            >
-              {state.error.message}
-            </Alert>
-          )}
-          {!state.data && !state.error && <LoadingPanels />}
-          {state.data && (
-            <>
-              <UploadPanel state={state.data} uploader={uploader} />
-              <PendingQuestions state={state.data} actions={actions} />
-              <KeptFiles state={state.data} actions={actions} />
-              <FitList
-                state={state.data}
-                liveCards={uploader.run.liveCards}
-                uploading={uploader.run.running}
-                actions={actions}
-                onAsk={ask}
-              />
-            </>
-          )}
+      <Header state={s} busy={uploader.run.running} />
+      <MobileTabs tab={tab} onTab={setTab} isNew={isNew} />
+      <main
+        id="main"
+        tabIndex={-1}
+        className="outline-none mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-[3fr_2fr]"
+      >
+        <div {...panel('fit')}>
+          <div className="flex flex-col gap-4">
+            <SessionExpiredBanner />
+            {state.error && (
+              <Alert
+                tone="error"
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => void state.refetch()}>
+                    Try again
+                  </Button>
+                }
+              >
+                {state.error.message}
+              </Alert>
+            )}
+            {!s && !state.error && <LoadingPanels />}
+            {s && (
+              <>
+                {firstRun && <FirstRunGuide onTry={uploader.upload} busy={uploader.run.running} />}
+                <UploadPanel state={s} uploader={uploader} />
+                <PendingQuestions state={s} actions={actions} />
+                <KeptFiles state={s} actions={actions} />
+                <FitList
+                  state={s}
+                  liveCards={uploader.run.liveCards}
+                  uploading={uploader.run.running}
+                  actions={actions}
+                  onAsk={ask}
+                />
+              </>
+            )}
+          </div>
         </div>
-        <aside className="min-w-0 lg:sticky lg:top-6 lg:self-start">
-          {state.data && (
-            <ChatPanel
-              state={state.data}
-              picked={pickedJob}
-              onPick={setPickedJob}
-              inputRef={questionBox}
-              focusInput={focusQuestion}
-            />
-          )}
-        </aside>
+        <div {...panel('chat')}>
+          <div className="lg:sticky lg:top-6">
+            {s && (
+              <ChatPanel
+                state={s}
+                picked={pickedJob}
+                onPick={setPickedJob}
+                inputRef={questionBox}
+                focusInput={focusQuestion}
+                onAnswer={() => setAnswers((n) => n + 1)}
+              />
+            )}
+          </div>
+        </div>
       </main>
     </div>
   )

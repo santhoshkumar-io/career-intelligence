@@ -13,7 +13,9 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "check": "npm run check:api && npm run typecheck && npm run lint && npm run test"
+    "check": "npm run check:api && npm run typecheck && npm run lint && npm run test",
+    "e2e": "playwright test",
+    "lighthouse": "vite build && node scripts/lighthouse.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",
@@ -27,7 +29,9 @@
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
@@ -43,6 +47,7 @@
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.15.0",
     "jsdom": "31.0.1",
+    "lighthouse": "13.8.0",
     "msw": "3.0.10",
     "openapi-typescript": "7.13.0",
     "prettier": "3.10.2",

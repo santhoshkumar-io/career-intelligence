@@ -15,10 +15,16 @@ export default defineConfig({
     port: 5173,
     proxy: { '/api': { target: API_URL, changeOrigin: false } },
   },
+  // `vite preview` serves the built app (used for Lighthouse) with the same /api pass-through.
+  preview: {
+    port: 4173,
+    proxy: { '/api': { target: API_URL, changeOrigin: false } },
+  },
   test: {
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    include: ['src/**/*.test.{ts,tsx}'], // e2e/ is Playwright's
     css: false,
   },
 })

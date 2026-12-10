@@ -20,10 +20,19 @@ export interface ChatPanelProps {
   onPick: (jobId: string | null) => void
   inputRef?: Ref<HTMLTextAreaElement>
   focusInput?: () => void
+  /** Called when an answer arrives (for the "new" badge on a phone). */
+  onAnswer?: () => void
 }
 
 /** Ask about the files: the thread, the job picker and the question box. */
-export function ChatPanel({ state, picked, onPick, inputRef, focusInput }: ChatPanelProps) {
+export function ChatPanel({
+  state,
+  picked,
+  onPick,
+  inputRef,
+  focusInput,
+  onAnswer,
+}: ChatPanelProps) {
   const chat = useChat()
   const { pending, error, finished, ask, clearError, settle } = useAskQuestion()
   const [draft, setDraft] = useState('')
@@ -42,6 +51,7 @@ export function ChatPanel({ state, picked, onPick, inputRef, focusInput }: ChatP
     if (!question.trim() || streaming) return
     setDraft('')
     const result = await ask(question, pickedId, messages.length)
+    if (result !== 'refused') onAnswer?.()
     if (result !== 'done') setDraft(question) // nothing is lost: ask again when ready
     setTimeout(() => focusInput?.(), 0) // once the box is enabled again
   }

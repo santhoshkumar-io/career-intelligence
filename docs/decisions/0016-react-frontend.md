@@ -35,3 +35,9 @@
 - **Two things to build and run** (Python and Node) instead of one; the README and compose file cover both.
 - **TypeScript stays on 5.x** until `openapi-typescript` and `typescript-eslint` support newer versions.
 - **Hand-written UI parts don't update themselves** when shadcn/ui changes. They are small, and they are ours.
+
+**Added in V19: browser tests.**
+- **Playwright with axe** (`web/e2e/`, `npm run e2e`) runs the screen against the real API on fake models (`tests/e2e_server.py`), at 1280 and 390 px wide. It starts both servers itself, on their own ports (8011, 5174).
+- **It uses the installed Chrome** (`channel: 'chrome'`), so no browser is downloaded. A machine without Chrome (most CI images) needs `npx playwright install chromium` and the `channel` line removed.
+- **The test API has one extra, test-only route,** `POST /api/v1/e2e/limits`. It is added by `tests/e2e_server.py` and never by `api/main.py`, and it is hidden from the schema, so the real app can't reach it.
+- **Lighthouse** (`npm run lighthouse`) builds the app and audits accessibility with `vite preview`. It needs a running API and fails below 95.

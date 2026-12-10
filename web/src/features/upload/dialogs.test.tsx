@@ -101,7 +101,7 @@ describe('PendingQuestions (against MSW)', () => {
 
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent(
+    expect(screen.getByText(/Waiting for your answer/).closest('[role=status]')).toHaveTextContent(
       'Waiting for your answer: notes.txt: Is notes.txt a job post?',
     )
 

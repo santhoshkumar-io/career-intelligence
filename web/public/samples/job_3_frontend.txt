@@ -1,0 +1,16 @@
+Senior Frontend Developer – Remote (India)
+About the role
+You will lead the front end of our design tool.
+
+Requirements
+- 5+ years of experience building web apps
+- React and TypeScript
+- Next.js
+- CSS, accessibility and responsive design
+- Testing with Jest or Playwright
+
+Nice to have
+- Figma
+- GraphQL
+
+How to apply: send your portfolio to jobs@example.com

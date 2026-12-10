@@ -1,0 +1,20 @@
+Data Engineer – Bengaluru
+We are looking for a data engineer to build our analytics platform.
+
+What you will do
+- Build batch and streaming pipelines
+- Model data in the warehouse
+
+Requirements
+- 4+ years of experience in data engineering
+- Python and SQL
+- Apache Spark
+- Airflow
+- A cloud data warehouse (Snowflake or BigQuery)
+
+Good to have
+- Kafka
+- dbt
+- AWS
+
+Salary: competitive. Join our team!

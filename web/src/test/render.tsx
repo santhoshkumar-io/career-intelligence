@@ -3,13 +3,17 @@ import { render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { makeQueryClient } from '@/app/queryClient'
+import { ToastProvider } from '@/components/toast/ToastProvider'
 import { SessionProvider, STORAGE_KEY } from '@/features/session/SessionProvider'
 
 export const SESSION = 'test-session-id'
 
-/** Render inside the real providers, with a session already started. */
-export function renderApp(ui: ReactElement) {
-  sessionStorage.setItem(STORAGE_KEY, SESSION)
+/** Render inside the real providers, with a session already started (or none). */
+export function renderApp(
+  ui: ReactElement,
+  { session = SESSION }: { session?: string | null } = {},
+) {
+  if (session) sessionStorage.setItem(STORAGE_KEY, session)
   const client = makeQueryClient()
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } })
   // applyAccept off: the browser's file picker filter can be bypassed (drag and drop), so the
@@ -17,7 +21,9 @@ export function renderApp(ui: ReactElement) {
   const user = userEvent.setup({ applyAccept: false })
   const result = render(
     <QueryClientProvider client={client}>
-      <SessionProvider>{ui}</SessionProvider>
+      <ToastProvider>
+        <SessionProvider>{ui}</SessionProvider>
+      </ToastProvider>
     </QueryClientProvider>,
   )
   return { ...result, user, client }

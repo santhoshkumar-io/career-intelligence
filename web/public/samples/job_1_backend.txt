@@ -1,0 +1,19 @@
+Backend Engineer (Python) – Pune
+About the role
+We are looking for a backend engineer to join our payments team.
+
+Responsibilities
+- Design and build REST APIs
+- Own services from design to production
+
+Requirements
+- 3+ years of experience with Python
+- Strong SQL and PostgreSQL
+- Docker and a major cloud (AWS preferred)
+- Testing with pytest
+
+Nice to have
+- Kafka
+- Kubernetes
+
+Benefits: health cover, hybrid work. How to apply: careers@example.com

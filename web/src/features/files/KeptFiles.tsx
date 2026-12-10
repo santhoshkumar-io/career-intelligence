@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { AppState, KeptFile } from '@/api/types'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useToast } from '@/components/toast/toast-context'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import type { useFileActions } from '@/features/upload/useFileActions'
 import { plural } from '@/lib/format'
@@ -33,11 +34,11 @@ function Row({
       </div>
       <Button size="sm" variant="ghost" onClick={onView} aria-label={`View ${file.name}`}>
         <Eye className="size-4" aria-hidden="true" />
-        View
+        <span className="max-sm:sr-only">View</span>
       </Button>
       <Button size="sm" variant="ghost" onClick={onRemove} aria-label={`Remove ${file.name}`}>
         <Trash2 className="size-4" aria-hidden="true" />
-        Remove
+        <span className="max-sm:sr-only">Remove</span>
       </Button>
     </li>
   )
@@ -47,14 +48,22 @@ function Row({
 export function KeptFiles({ state, actions }: { state: AppState; actions: Actions }) {
   const [viewing, setViewing] = useState<KeptFile | null>(null)
   const [removing, setRemoving] = useState<Removing | null>(null)
+  const { toast } = useToast()
   if (!state.resume && state.jobs.length === 0) return null
   const mutation = removing?.kind === 'resume' ? actions.removeResume : actions.removeJob
 
   function confirm() {
     if (!removing) return
-    const done = { onSettled: () => setRemoving(null) }
-    if (removing.kind === 'resume') actions.removeResume.mutate(undefined, done)
-    else actions.removeJob.mutate(removing.file.id, done)
+    const name = removing.file.label ?? removing.file.name
+    const done = (message: string) => ({
+      onSuccess: () => toast(message),
+      onSettled: () => setRemoving(null),
+    })
+    if (removing.kind === 'resume') {
+      actions.removeResume.mutate(undefined, done('Your resume was removed.'))
+    } else {
+      actions.removeJob.mutate(removing.file.id, done(`${name} was removed.`))
+    }
   }
 
   return (

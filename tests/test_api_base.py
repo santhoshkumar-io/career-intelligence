@@ -278,3 +278,11 @@ def test_core_imports_no_web_framework():
     )
     for path in (ROOT / "core").glob("*.py"):
         assert not pattern.search(path.read_text(encoding="utf-8")), path.name
+
+
+def test_the_real_app_has_no_test_only_route(client):
+    # tests/e2e_server.py adds POST /api/v1/e2e/limits for Playwright; the real app must not.
+    assert all("/e2e/" not in getattr(r, "path", "") for r in client.app.routes)
+    new_session(client)
+    reply = client.post("/api/v1/e2e/limits", json={"uploads": 999, "questions": 999})
+    assert reply.status_code in (404, 405)

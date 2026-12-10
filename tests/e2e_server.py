@@ -11,6 +11,10 @@ Chat answers stream word by word (`--word-delay`, default 0.05 s). The question'
 its type, as GPT would: "gap"/"missing" → skill gaps, "compare"/"best" → compare jobs,
 "interview" → interview prep, "weather"/"recipe" → off topic, anything else → experience.
 "fail" in a question makes the answer fail, to try the error path.
+
+Test-only route (never in api/): POST /api/v1/e2e/limits {"uploads": N, "questions": M} sets
+the hourly limits and clears what was used, so each Playwright run starts fresh and the
+rate-limit run can hit a limit quickly.
 """
 
 import argparse
@@ -18,8 +22,10 @@ import asyncio
 import time
 
 import uvicorn
+from fastapi import Body, FastAPI
 
 from api.main import create_app
+from core import limits
 from core.answer import BAD_ANSWER, finish
 from core.forms import FormError
 from core.models import AnswerReply
@@ -120,8 +126,20 @@ class StreamingAnswerer:
         return Streamed(facts, self.delay)
 
 
+def add_test_routes(app: FastAPI) -> None:
+    @app.post("/api/v1/e2e/limits", include_in_schema=False)
+    def set_limits(
+        uploads: int = Body(limits.UPLOADS_PER_HOUR),
+        questions: int = Body(limits.QUESTIONS_PER_HOUR),
+    ) -> dict[str, int]:
+        for limiter, n in ((limits.uploads, uploads), (limits.questions, questions)):
+            limiter.limit = n
+            limiter._uses.clear()
+        return {"uploads": uploads, "questions": questions}
+
+
 def make_app(slow: float = 0.0, fail_matches: int = 0, word_delay: float = 0.05):
-    return create_app(
+    app = create_app(
         filler=FakeFiller(says={DISAGREE: "job_post"}),
         matcher=SlowMatcher(slow, fail_matches),
         embedder=no_embed,
@@ -129,6 +147,8 @@ def make_app(slow: float = 0.0, fail_matches: int = 0, word_delay: float = 0.05)
         answerer=StreamingAnswerer(word_delay),
         warm_up=False,
     )
+    add_test_routes(app)
+    return app
 
 
 if __name__ == "__main__":

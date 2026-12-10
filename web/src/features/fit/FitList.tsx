@@ -32,6 +32,12 @@ export function FitList({ state, liveCards, uploading, actions, onAsk }: FitList
         Your fit
       </h2>
       {empty && <p className="text-sm text-muted">{empty}</p>}
+      {!uploading && rows.length > 0 && rows.every((r) => r.error) && (
+        <Alert tone="error">
+          None of the job posts could be matched this time. Press Retry on a card, or try again in a
+          minute.
+        </Alert>
+      )}
       {rows.map((r) => (
         <FitCard
           key={r.jobId}

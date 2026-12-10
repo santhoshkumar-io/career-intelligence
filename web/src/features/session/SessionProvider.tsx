@@ -16,6 +16,11 @@ import { SessionContext } from './session-context'
  * tab closes (decision 0008). */
 export const STORAGE_KEY = 'cia.session'
 
+/** Shown when the server cleared an idle tab: the same rule as v1, in words without
+ * "session" (V19 copy). */
+export const EXPIRED_MESSAGE =
+  'Your files were cleared after 1 hour without activity. Please upload them again.'
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const [sessionId, setSessionId] = useState<string | null>(() =>
@@ -55,8 +60,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     configureSession({
       getId: () => idRef.current,
-      onExpired: (message) => {
-        setExpiredMessage(message)
+      onExpired: () => {
+        setExpiredMessage(EXPIRED_MESSAGE)
         queryClient.clear()
         void create()
       },

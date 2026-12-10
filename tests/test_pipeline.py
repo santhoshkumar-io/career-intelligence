@@ -132,7 +132,8 @@ def test_a_full_set_runs_at_the_same_time_not_one_after_another():
     assert all(r.card is not None for r in up.fit(TODAY))  # every job scored
     longest_chain = 0.30 + 0.35  # a job form, then its match
     one_after_another = 5 * 0.30 + 0.40 + 5 * 0.35 + 0.05
-    assert longest_chain <= took < longest_chain + 0.25, took
+    # The floor proves the fake delays ran; Windows sleeps can end a few ms early, hence 0.03.
+    assert longest_chain - 0.03 <= took < longest_chain + 0.25, took
     assert took < one_after_another / 4
     print(f"\nfull set {took:.2f} s, chain {longest_chain:.2f}, one by one {one_after_another:.2f}")
 
