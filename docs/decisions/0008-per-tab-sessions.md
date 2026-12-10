@@ -19,6 +19,16 @@
 - **The sweep runs only on a search call.** A store with no searches keeps idle collections until the next search, or until the app restarts.
 - **All in one process's memory.** Several app copies behind a load balancer would each have their own store. Production needs a shared store (see the README).
 
+**Update, 2026-12-10 (V14, V17):** the rules stay the same (one random id per tab, 1 hour idle, the same message), but they now live in the API and the React screen.
+- **The API** keeps sessions in memory (`api/store.py`). An unknown or expired id gets 410 with the same expiry message (decision 0015). Ids are now `secrets.token_hex(16)`.
+- **The browser keeps the id in `sessionStorage`** (key `cia.session`) and sends it in the `X-Session-ID` header.
+  - **A refresh now keeps the data.** The tab keeps its id, so the files, scores and chat come back from the API. This replaces "A refresh starts over" below.
+  - Closing the tab drops the id. Each tab has its own, as before.
+  - The id is never put in a URL or a cookie, so it isn't sent anywhere by itself and isn't kept in history.
+- **On a 410** the screen starts a new session, clears its cache and shows the expiry message until dismissed.
+- **"Start over"** (new in v2) asks first, then deletes the session on the server (`DELETE /sessions/current`) and starts a new one. The hourly limits stay, because they count per address, not per session.
+- `.streamlit/config.toml` goes away with Streamlit in V20.
+
 **Considered:**
 - **Login and saved sessions:** on the "Not building" list.
 - **A timer thread that sweeps the store:** more moving parts. Sweeping on use is enough at this size.

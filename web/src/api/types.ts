@@ -1,0 +1,31 @@
+/** Names for the generated API shapes (src/api/schema.d.ts, from docs/openapi.json).
+ * Aliases only: no API shape is written by hand. */
+import type { components } from './schema'
+
+type Schemas = components['schemas']
+
+export type AppState = Schemas['AppState']
+export type KeptFile = Schemas['KeptFile']
+export type Constants = Schemas['Constants']
+export type UnsureFile = Schemas['UnsureFile']
+export type FailedFile = Schemas['FailedFile']
+export type FitRow = Schemas['FitRow']
+export type ScoreCard = Schemas['ScoreCard']
+export type SkillMatch = Schemas['SkillMatch']
+export type ResumeForm = Schemas['ResumeForm']
+export type JobForm = Schemas['JobForm']
+export type UploadReport = Schemas['UploadReport']
+export type UploadResult = Schemas['UploadResult']
+export type ProgressEvent = Schemas['ProgressEvent']
+export type ScoredEvent = Schemas['ScoredEvent']
+export type FileText = Schemas['FileText']
+export type SessionCreated = Schemas['SessionCreated']
+export type ErrorBody = Schemas['ErrorBody']
+export type ErrorCode = Schemas['ErrorDetail']['code']
+export type Answer = Schemas['Answer']
+export type ChatMessage = Schemas['ChatMessage']
+export type ChatHistory = Schemas['ChatHistory']
+export type DeltaEvent = Schemas['DeltaEvent']
+export type Question = Schemas['Question']
+export type Stage = ProgressEvent['stage']
+export type Box = ProgressEvent['box']

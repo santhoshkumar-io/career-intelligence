@@ -1,0 +1,41 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactElement } from 'react'
+import { makeQueryClient } from '@/app/queryClient'
+import { SessionProvider, STORAGE_KEY } from '@/features/session/SessionProvider'
+
+export const SESSION = 'test-session-id'
+
+/** Render inside the real providers, with a session already started. */
+export function renderApp(ui: ReactElement) {
+  sessionStorage.setItem(STORAGE_KEY, SESSION)
+  const client = makeQueryClient()
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } })
+  // applyAccept off: the browser's file picker filter can be bypassed (drag and drop), so the
+  // app's own check must catch a wrong type.
+  const user = userEvent.setup({ applyAccept: false })
+  const result = render(
+    <QueryClientProvider client={client}>
+      <SessionProvider>{ui}</SessionProvider>
+    </QueryClientProvider>,
+  )
+  return { ...result, user, client }
+}
+
+/** A Server-Sent Events body, as api/sse.py writes it. */
+export function sseBody(events: [string, unknown][]): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder()
+  return new ReadableStream({
+    start(c) {
+      for (const [name, data] of events) {
+        c.enqueue(enc.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`))
+      }
+      c.close()
+    },
+  })
+}
+
+export function errorBody(code: string, message: string, retry: number | null = null) {
+  return { error: { code, message, retry_after_seconds: retry, request_id: 'req-1' } }
+}
