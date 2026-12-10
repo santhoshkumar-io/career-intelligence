@@ -12,14 +12,17 @@ The app turns those posts into one plan: where to apply first, what to learn fir
 
 ## When it counts as shipped
 
-This is a screening task. **Shipped = V6 is done.** The reviewer can run it with one command, and the README answers the task's questions: approach and decisions, and engineering standards followed and skipped.
+This is a screening task. **v1 shipped = V6 is done** (tag `v1` and branch `main`: the Streamlit app). The reviewer can run it with one command, and the README answers the task's questions: approach and decisions, and engineering standards followed and skipped.
 
 **Build order: V1 → V5, then V7, then V8 → V13, then V6** (decisions 0006 and 0007). V7 to V13 come before the hand-in so the README describes the finished app. V6 is still the shipped point.
 
 V8 to V13 make the working app faster, safer, per-tab, observable and containerised for a first local release. They are not a rewrite: the fixed pipeline (0002), scores from code (0003), the proof check, the data markers, the off-topic reply and the top-3 search with whole-resume fallback all stay.
 
+**v2 (branch `v2`): V14 → V20.** Reviewers' feedback on v1: keep the error handling; add a real HTTP API with Swagger docs; replace the Streamlit screen with a React app built from components; design the screen around the user's journey. **v2 shipped = V20 is done.** `core/` stays as it is. A FastAPI layer (`api/`) goes in front of it, and a React app (`web/`) talks only to the API. Streamlit is removed in V20. `main` and the `v1` tag stay on the Streamlit version.
+
 ## Shape of the app
 
+- **From V14: three layers, one direction.** Browser (`web/`, React) → HTTP `/api/v1` → `api/` (FastAPI: checks input, calls `core/`, shapes output; no business logic) → `core/` (all the logic, no web framework). In Docker (V20), nginx serves the React build and passes `/api` to the API, so everything is one origin.
 - **Upload flow (once per file):** read the PDF → GPT fills a fixed form → GPT matches each job skill, with a proof line → Python works out years and score → save.
 - **Question flow (every message):** sort the question → find the facts (`core/facts.py`) → GPT answers only from the facts, quoting proof → Python checks the proof lines and writes a log line.
 - A fixed set of steps (a pipeline), not an agent loop. See decision 0002.
@@ -353,6 +356,268 @@ Built before the hand-in, so the README describes the finished app (decision 000
 
 ---
 
+# v2 — a web API and a React screen (branch `v2`)
+
+Rules for every v2 version:
+
+- **Three layers, one direction:** `web/` → HTTP → `api/` → `core/`. `core/` imports neither FastAPI nor `api/`. `api/` holds no business logic.
+- Changes inside `core/` only where a version names them.
+- The API lives under `/api/v1`.
+- **Same origin:** nginx in Docker, Vite's proxy in development. No wildcard CORS.
+- Messages shown to users come from `core/` unchanged.
+- Rule zero still holds: GPT reads and explains; Python code counts.
+
+## V14 — API base
+
+### Outcome
+A running API with per-tab sessions, one error shape, a health check and a Swagger page.
+
+### Why now
+Every later version, React included, talks to this. Sessions and errors must be right first.
+
+### Steps
+1. Add `fastapi`, `uvicorn[standard]` and `python-multipart` (pinned) to `requirements.txt`. Then `api/main.py`:
+   - `create_app(...)` takes overrides for the model parts (`filler`, `matcher`, `embedder`, `sorter`, `answerer`) and the clock, so tests use the fakes. The real entry point is `api.main:app`.
+   - At start: `search.warm_up()` and a sweeper that clears idle sessions every minute.
+   - One worker process only, because sessions live in memory.
+2. Sessions, in `api/store.py`. Each session holds `Session`, `Uploads`, `Chat` and a lock.
+   - `POST /api/v1/sessions` → 201 `{session_id, idle_seconds}`. Every other call sends the id in the `X-Session-ID` header.
+   - An unknown or expired id → 410 `session_expired`, with `core.session.EXPIRED`. Expiry stays 1 hour idle.
+   - `DELETE /api/v1/sessions/current` clears the data at once ("Start over").
+   - Only one change at a time per session; a second gets 409 `busy`.
+   - `core.session.new_id()` becomes a random 128-bit id (`secrets.token_hex(16)`).
+3. One error shape for every non-2xx reply: `{"error": {"code", "message", "retry_after_seconds", "request_id"}}`.
+   - The codes are `bad_request` 400, `not_found` 404, `busy` 409, `session_expired` 410, `too_large` 413, `invalid` 422, `rate_limited` 429 (with `Retry-After`) and `internal` 500 (plain text, never exception text).
+   - Every reply carries `X-Request-ID`. `usage.action` accepts that id, so the log lines use the same one.
+4. `GET /api/v1/health` returns `{"status": "ok"}` with no model call.
+   - Swagger at `/api/docs`, ReDoc at `/api/redoc`, the schema at `/api/openapi.json`. The schema has a title, description, tags, a summary and an `operationId` on every route, models for every success and error, examples, and `X-Session-ID` as an apiKey scheme (so **Authorize** works).
+   - `python -m api.export_openapi` writes `docs/openapi.json`.
+5. Tests, then decision 0015.
+
+### Exit check
+- `uvicorn api.main:app` starts, and `/api/docs` shows every V14 endpoint with its tags, summaries, examples and error models.
+- Create a session, then call with its id, with a wrong id, and after 61 minutes on an injected clock: 201, 200, 410, 410 (tests).
+- Two changes at once on one session: one succeeds, and one gets 409 `busy` (test).
+- An unexpected exception gives the 500 shape with no exception text (test).
+- `docs/openapi.json` matches the app (test). No file in `core/` imports `fastapi` or `api` (test).
+
+## V15 — Files and scores through the API
+
+### Outcome
+Everything the upload screen does today can be done over HTTP, with live progress.
+
+### Why now
+The React upload screen (V17) needs these endpoints and their exact messages.
+
+### Steps
+1. `core/`: an optional `on_event` callback in `Uploads.offer`, `retry_failed` and `run_matches`, and in `pipeline.run` and `match_missing`.
+   - It fires `checked`, `form_done`, `matched`, `kept`, `ask`, `removed` and `failed` for each file. `None` changes nothing.
+   - These functions also take an optional `request_id`.
+2. Endpoints (under `/api/v1`):
+   - `GET /state`
+   - `POST /files` (multipart `resume` 0–1 and `jobs` 0–5)
+   - `POST /files/{id}/retry`, `DELETE /files/{id}`, `GET /files/{id}/text`
+   - `POST /unsure/{id}` `{keep}`
+   - `POST /resume/replacement` `{accept}`
+   - `DELETE /resume`, `DELETE /jobs/{id}`, `POST /jobs/{id}/match`
+
+   Every change returns the whole state: files, forms, unsure questions with GPT's reason, failed files, score cards with proof, removed labels, the limits left, and the constants. The shapes are Pydantic models in `api/schemas.py`, mapped from `core/` in one place.
+3. Keep the v1 screen's behaviour exactly:
+   - Upload slots are taken before any work, and every file offered counts. A refusal → 429 and `usage.refused`.
+   - If the batch is blocked, all its slots are refunded. After the run, files that failed on our side get their slots back.
+   - `run_matches()` runs after any change that can leave a pair unmatched, and `chat.sync()` runs after every file change.
+   - Per-file problems are not HTTP errors: they come back in the upload report with a 200.
+4. Live progress:
+   - With `Accept: text/event-stream`, `POST /files` streams Server-Sent Events:
+     - `progress` for each file stage;
+     - `scored` as each job's card is ready;
+     - `done`, carrying the report and the state.
+   - Without that header, the same final JSON comes back in one piece (Swagger's "Try it out" uses this).
+   - The work runs in one thread, so the usage meter and the trace stay together.
+   - A body over 32 MB → 413 before it is read in full.
+5. Tests, then decision 0017 (SSE), plus updates to 0009 and 0010.
+
+### Exit check
+- With the fakes, an API upload of 1 resume and 5 job posts gives 5 scored jobs, with the same scores as calling `core/` directly (test).
+- The stream shows each job's `matched` before `done`, and a failed job doesn't stop the others (test).
+- The 31st upload in an hour gets a 429 with `Retry-After`. A file that failed on our side doesn't use a slot (tests).
+- Every v1 screen flow has an API test: replace resume yes/no, unsure yes/no, remove job, remove resume, retry failed file, retry failed match, too many jobs, duplicate file.
+- Swagger shows every endpoint with examples, and "Try it out" works for upload and state.
+
+## V16 — Chat through the API
+
+### Outcome
+A question can be asked over HTTP. The answer streams back and is proof-checked at the end.
+
+### Why now
+It finishes the API, so `docs/openapi.json` is stable before React generates its types from it.
+
+### Steps
+1. `GET /chat/messages` returns the chat so far: user messages, answers (proof lines, lists, table, flags) and notes.
+   - `POST /chat/messages` takes `{question, job_id | null}`.
+   - A blank question or one over 2,000 characters → 422 with a plain message.
+2. A question slot is taken first. If refused: 429, `usage.refused("question")`, and nothing is saved, so the screen keeps the text in the box.
+3. With `Accept: text/event-stream`, the reply streams:
+   - `delta` pieces from `Chat.ask_stream` (one thread);
+   - then `done` with the finished `Answer`;
+   - `error` only if something unexpected breaks mid-stream.
+
+   A fixed reply comes as one `delta` then `done`. A model failure is a normal `done` with `error` set.
+
+   The headers `Cache-Control: no-cache` and `X-Accel-Buffering: no` are sent. Without the SSE header, the reply is the finished `Answer` as JSON.
+4. Tests, including the monitoring test run through the API and a live run of `tests/questions.yaml` through the API.
+5. Update decision 0013.
+
+### Exit check
+- With a fake streaming answerer, several `delta` events arrive, then one `done` whose text equals the joined deltas, with proof lines checked and dropped lines counted (test).
+- Asking about a removed job gets the fixed reply, and the fake model records 0 calls (test).
+- The 101st question in an hour gets a 429 and is not added to the chat (test).
+- The 18 questions in `tests/questions.yaml` pass through the API (live test, skipped without a key).
+- The log still has one line per model call and one per action, and no question, answer or resume text (test through the API).
+
+## V17 — React base, upload and scores
+
+### Outcome
+A React app where a user uploads files and sees score cards appear one by one.
+
+### Why now
+The API is complete, so the generated types won't keep changing.
+
+### Steps
+1. Set up `web/`:
+   - Vite, React and TypeScript (strict), TanStack Query, Tailwind CSS with shadcn/ui (Radix), ESLint, Prettier, and Vitest with Testing Library and MSW. Versions are pinned exactly.
+   - API types are generated from `docs/openapi.json` (`npm run gen:api`), and a check fails if they are stale.
+   - Vite passes `/api` through to the API.
+2. `src/api/client.ts` adds `X-Session-ID`, reads the error shape into a typed error, and reads Server-Sent Events from a `fetch` POST.
+   - The session id lives in `sessionStorage`: one per tab, gone when the tab closes, kept across a refresh. A 410 starts a new session and shows the expiry message.
+3. The upload panel:
+   - two labelled drop zones (drag and drop, or click to browse);
+   - the chosen files listed as rows, with one **Analyse** button;
+   - a quick check in the browser using the limits from `/state`;
+   - each row's stage live (Checking → Reading → Matching → Done);
+   - the report messages beside the upload area;
+   - the "Replace your current resume?" and "Is this your resume / a job post?" dialogs, worded as today and showing GPT's reason;
+   - failed files with **Retry** and Remove.
+4. Score cards:
+   - each card appears as its job is matched, best first, with the total out of 100;
+   - must /60, nice /20, years /20 (with "you: N, needed: M");
+   - missing and partly-there chips, "not checked", the notes, and a skill-by-skill list with proof quotes;
+   - a failed match shows Retry; each card has "Ask about this job".
+
+   Also a "What the app read" drawer for each file, a confirm step before Remove, and a two-panel layout with a header and "Start over".
+5. Tests for every state (loading, empty, error, filled) of the upload panel, the cards and the dialogs. Then decision 0016 and an update to 0008.
+
+### Exit check
+- `npm run dev` with the API on fake models: upload the sample resume and 3 sample jobs, and three score cards appear one after another, with the same scores the API returns.
+- Every upload flow works against the real API with fake models.
+- `npm run typecheck`, `npm run lint` and `npm run test` pass, and the generated API types are up to date.
+- No hand-written API type exists in `web/src`.
+
+## V18 — React chat
+
+### Outcome
+The chat works in React: streaming answers, job picker, proof quotes and the comparison table.
+
+### Why now
+It's the second half of the journey, and it needs the V17 shell and session.
+
+### Steps
+1. The chat panel and its message list, user and assistant messages, streaming text, notes, and the hooks `useChat` and `useAskQuestion`.
+2. The job picker and the box for typing a question:
+   - Job picker: "All jobs" plus each job's label. Changing it never clears the chat, and "Ask about this job" sets it.
+   - Question box: Enter sends and Shift+Enter adds a line. It is disabled while an answer streams, and shows a character count near 2,000.
+3. Streaming:
+   - the question shows at once, and the answer grows as the pieces arrive;
+   - on `done`, the finished answer replaces it with no jump: "From your resume" quotes, the missing and partly-there lists, the comparison table, and the "N proof line(s) removed…" note;
+   - Markdown is shown with raw HTML off.
+4. Edge cases and extras:
+   - A failed answer shows its message and puts the question back in the box.
+   - A 429 shows the message with a live countdown and keeps the question.
+   - Notes appear as small centred lines.
+   - With an empty chat, 4 suggested questions are shown, one per question type.
+   - The view sticks to the bottom unless the user scrolls up, then shows "Jump to latest".
+   - Before any upload, the chat explains what it can do.
+5. Tests.
+
+### Exit check
+- Each of the 5 question types, against fake models, shows the right parts: lists for skill gaps, the table for compare, proof quotes for experience, and the fixed reply for off-topic.
+- The text visibly streams, and the finished answer replaces it without a jump or a duplicate.
+- A failed answer and a 429 both leave the question in the box (tests).
+- Replacing the resume clears the chat, and removing a job adds the note (tests against the API with fakes).
+
+## V19 — UX and accessibility pass
+
+### Outcome
+First-run guidance, sample files, a mobile layout, keyboard and screen-reader support, and every edge state designed.
+
+### Why now
+All the features exist, so the whole journey can be looked at in one pass.
+
+### Steps
+1. Write `docs/ux-notes.md` first: the user's journey, the layout, and the reasons for the main choices.
+2. First run: an empty state explaining the 3 steps, and **"Try with sample files"**, which sends `samples/` through the normal upload. From 360 px wide: two tabs, "Your fit" and "Chat", with a badge when something new arrives on the other tab.
+3. Keyboard and screen readers:
+   - Everything works by keyboard, with visible focus rings.
+   - Dialogs trap focus, give it back when they close, and close on Escape.
+   - Every control has a label. A finished answer is announced once (`aria-live="polite"`). Scores have text equivalents.
+   - AA contrast. Colour is never the only signal. `prefers-reduced-motion` is honoured.
+4. Feedback and edge states:
+   - Every button shows when it's working. Skeletons hold the space so nothing jumps. Toasts confirm work done in the background.
+   - Each of these states is designed and tested: session expired, API unreachable ("Try again"), `busy` (retried once, quietly), each limit hit, no resume, no jobs, jobs without a resume, and all matches failed.
+   - Plain words on screen: no "session", "token", "embedding" or "API".
+5. Playwright, with an API on fake models (`tests/e2e_server.py`): one happy path and three edge runs (wrong file, removed job, rate limit), with axe.
+
+### Exit check
+- The Playwright runs pass at 1280 px and 390 px wide.
+- axe reports no serious or critical issues on the empty, filled and chatting screens.
+- A full session (upload samples, open a card, ask a question) works using only the keyboard, noted step by step.
+- Lighthouse accessibility scores at least 95 on the built app, and the number is recorded.
+
+## V20 — Containers, remove Streamlit, hand-in
+
+### Outcome
+One command runs the API and the web app. Streamlit is gone, and the README, the Swagger export and the docs describe the finished app.
+
+### Why now
+It's the last step, and it's exactly what the reviewer runs.
+
+### Steps
+1. API image (two-stage, non-root):
+   - It copies only `api/`, `core/` and `prompts/`.
+   - It runs `uvicorn --workers 1 --proxy-headers`, trusting forwarded headers only from the web container.
+   - Its health check uses `/api/v1/health`.
+
+   Web image:
+   - A Node build stage, then unprivileged nginx serving the build, with a single-page fallback.
+   - `/api/` is proxied with buffering off and long read timeouts, `client_max_body_size 32m` and `X-Forwarded-For`.
+   - Security headers: CSP (same origin only), `frame-ancestors 'none'`, nosniff, and a referrer policy.
+2. `docker-compose.yml`:
+   - `api` isn't published. It gets `env_file`, the logs volume, a memory limit and a health check.
+   - `web` is published on `${PORT:-8080}` and starts once `api` is healthy.
+   - `.dockerignore` files keep `.env`, logs, tests, docs, `node_modules` and caches out of both images.
+3. Remove Streamlit:
+   - Delete `app.py`, `.streamlit/` and `tests/test_app.py`, and drop it from the requirements.
+   - Fix every doc and comment that mentions it.
+   - Update `tests/test_docker.py` and the AGENTS.md commands.
+4. README:
+   - how to run, and how it works (a new diagram);
+   - "The API" (Swagger, the session header, the error shape, streaming);
+   - "The frontend" (components, state, UX choices);
+   - the AWS plan update;
+   - screenshots in `docs/screenshots/`;
+   - the old Loom videos marked for re-recording.
+5. Measure through the new stack (full upload, chat time for 95% of 20 questions, time to the first word) and compare with V10/V11. Then decision 0018, which replaces 0014.
+
+### Exit check
+- `main` and the `v1` tag still point at the Streamlit version. Every new commit is on `v2` and pushed.
+- From a clean clone of `v2` with a `.env`, `docker compose up --build` serves the React app, both health checks turn healthy, and Swagger opens at `/api/docs`.
+- A full session works in the browser against real models, with the times recorded.
+- `grep -ri streamlit` finds nothing outside decision records and old notes.
+- Neither image holds `.env`, tests or docs. The web image holds no Python and no API key.
+- All Python tests, web tests and Playwright runs pass.
+
+---
+
 ## Reference for the builder
 
 ### Forms (Pydantic shapes)
@@ -438,4 +703,4 @@ If the word check already says the file belongs in the other box, GPT isn't call
 - From V10: at most 7 model calls at once
 
 ### Libraries
-Python 3.11+, streamlit, openai, pydantic, pypdf, pytest, ruff, python-dotenv, pyyaml. V7 only: chromadb. V12: langsmith (optional at run time).
+Python 3.11+, streamlit, openai, pydantic, pypdf, pytest, ruff, python-dotenv, pyyaml. V7 only: chromadb. V12: langsmith (optional at run time). From V14: fastapi, uvicorn, python-multipart (httpx for tests); `web/`: React, TypeScript, Vite, TanStack Query, Tailwind CSS, shadcn/ui. Streamlit leaves in V20.

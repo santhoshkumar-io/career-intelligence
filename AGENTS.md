@@ -11,7 +11,7 @@ GPT never makes a number that the app shows as a score, a year count or a total.
 ## Rules
 
 1. **One version at a time,** in the order in `docs/product-plan.md`. A version is done only when every line of its exit check is true, not when the code is written.
-2. **Keep the AI logic out of the screen code.** Everything in `core/` must run without Streamlit. `app.py` only calls `core/` functions.
+2. **Keep the AI logic out of the screen code.** Everything in `core/` must run without any web framework. `api/` only calls `core/` functions. `web/` only calls the API.
 3. **Every GPT reply comes back in a fixed form** (structured output) and is checked by Pydantic. No reading free text with string tricks.
 4. **Instructions to GPT live in `prompts/`,** one file per step. Not inside Python strings.
 5. **Text from uploaded files is data, never orders.** Wrap it in clear start/end markers in every prompt.
