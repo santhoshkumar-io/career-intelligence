@@ -1,9 +1,8 @@
-import { MessageSquare } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ChatPanel } from '@/features/chat/ChatPanel'
 import { KeptFiles } from '@/features/files/KeptFiles'
 import { FitList } from '@/features/fit/FitList'
 import { SessionExpiredBanner } from '@/features/session/SessionExpiredBanner'
@@ -14,20 +13,20 @@ import { useFileActions } from '@/features/upload/useFileActions'
 import { useUploadFiles } from '@/features/upload/useUploadFiles'
 import { Header } from './Header'
 
-/** Two panels: files and fit on the left, the chat on the right (V18). */
+/** Two panels: files and fit on the left, the chat on the right. */
 export function App() {
   const state = useAppState()
   const uploader = useUploadFiles()
   const actions = useFileActions()
-  // "Ask about this job" picks the job the chat is about (the chat itself comes in V18).
+  // The job the chat is about. "Ask about this job" sets it and moves to the question box.
   const [pickedJob, setPickedJob] = useState<string | null>(null)
-  const chatRef = useRef<HTMLHeadingElement>(null)
-  const pickedLabel = state.data?.jobs.find((j) => j.id === pickedJob)?.label ?? null
+  const questionBox = useRef<HTMLTextAreaElement>(null)
+  const focusQuestion = () => questionBox.current?.focus()
 
   function ask(jobId: string) {
     setPickedJob(jobId)
-    chatRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-    chatRef.current?.focus()
+    questionBox.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    focusQuestion()
   }
 
   return (
@@ -70,24 +69,16 @@ export function App() {
             </>
           )}
         </div>
-        <aside aria-labelledby="chat-title">
-          <Card className="flex flex-col gap-2 lg:sticky lg:top-6">
-            <h2
-              id="chat-title"
-              ref={chatRef}
-              tabIndex={-1}
-              className="flex items-center gap-2 text-lg font-semibold"
-            >
-              <MessageSquare className="size-5" aria-hidden="true" />
-              Chat
-            </h2>
-            <p className="text-sm text-muted">
-              Ask about your gaps, interview prep or which job fits best. Coming in the next step.
-            </p>
-            <p className="text-sm" aria-live="polite">
-              Questions will be about: <strong>{pickedLabel ?? 'all jobs'}</strong>
-            </p>
-          </Card>
+        <aside className="min-w-0 lg:sticky lg:top-6 lg:self-start">
+          {state.data && (
+            <ChatPanel
+              state={state.data}
+              picked={pickedJob}
+              onPick={setPickedJob}
+              inputRef={questionBox}
+              focusInput={focusQuestion}
+            />
+          )}
         </aside>
       </main>
     </div>

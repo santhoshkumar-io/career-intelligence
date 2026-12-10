@@ -15,6 +15,7 @@ function serveState(state: AppState) {
         ? HttpResponse.json(state)
         : HttpResponse.json(errorBody('bad_request', 'Send the session id.'), { status: 400 }),
     ),
+    http.get('/api/v1/chat/messages', () => HttpResponse.json({ messages: [] })),
   )
 }
 
@@ -245,10 +246,8 @@ describe('App: upload panel and fit list', () => {
     )
     if (!card) throw new Error('no card')
     await user.click(within(card).getByRole('button', { name: 'Ask about this job' }))
-    expect(screen.getByText(/Questions will be about:/)).toHaveTextContent(
-      'Questions will be about: Analyst at Initech',
-    )
-    expect(screen.getByRole('heading', { name: 'Chat' })).toHaveFocus()
+    expect(screen.getByRole('combobox', { name: 'Which job?' })).toHaveValue('j2')
+    expect(screen.getByRole('textbox', { name: 'Your question' })).toHaveFocus()
   })
 
   it('asks before starting over', async () => {

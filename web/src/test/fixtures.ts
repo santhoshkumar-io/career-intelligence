@@ -1,5 +1,13 @@
 /** Test data in the API's own (generated) types. */
-import type { AppState, JobForm, KeptFile, ResumeForm, ScoreCard, SkillMatch } from '@/api/types'
+import type {
+  Answer,
+  AppState,
+  JobForm,
+  KeptFile,
+  ResumeForm,
+  ScoreCard,
+  SkillMatch,
+} from '@/api/types'
 
 export const resumeForm: ResumeForm = {
   document_type: 'resume',
@@ -106,4 +114,22 @@ export function filledState(): AppState {
       { job_id: 'j1', label: 'Data Engineer at Globex', card: card(72), matches, error: null },
     ],
   })
+}
+
+export function answer(over: Partial<Answer> = {}): Answer {
+  return {
+    answer: 'You have strong Python experience.',
+    question_type: 'experience',
+    proof_lines: [],
+    not_found: false,
+    missing: [],
+    partly: [],
+    table: [],
+    not_checked: 0,
+    job_id: null,
+    job_label: null,
+    error: null,
+    search_fallback: false,
+    ...over,
+  }
 }

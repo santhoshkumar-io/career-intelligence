@@ -7,15 +7,23 @@ Scores come from code as usual; only the GPT steps are fakes (tests/fakes.py).
 different times, so score cards visibly arrive one after another.
 `--fail-matches N` makes the first N matches fail, to try Retry.
 A file containing DISAGREE makes the fake GPT call it a job post, to try "Is this your resume?".
+Chat answers stream word by word (`--word-delay`, default 0.05 s). The question's words pick
+its type, as GPT would: "gap"/"missing" → skill gaps, "compare"/"best" → compare jobs,
+"interview" → interview prep, "weather"/"recipe" → off topic, anything else → experience.
+"fail" in a question makes the answer fail, to try the error path.
 """
 
 import argparse
 import asyncio
+import time
 
 import uvicorn
 
 from api.main import create_app
-from tests.fakes import FakeAnswerer, FakeFiller, FakeMatcher, FakeSorter
+from core.answer import BAD_ANSWER, finish
+from core.forms import FormError
+from core.models import AnswerReply
+from tests.fakes import FakeFiller, FakeMatcher, FakeSorter
 
 DISAGREE = "[e2e: gpt says job post]"
 
@@ -45,13 +53,80 @@ class SlowMatcher(FakeMatcher):
         ]
 
 
-def make_app(slow: float = 0.0, fail_matches: int = 0):
+SORTS = {
+    "gap": ("skill_gaps", None),
+    "missing": ("skill_gaps", None),
+    "compare": ("compare_jobs", None),
+    "best": ("compare_jobs", None),
+    "interview": ("interview_prep", None),
+    "weather": ("off_topic", None),
+    "recipe": ("off_topic", None),
+}
+
+# The answer's words differ by question type, like GPT's would. The first proof line is in
+# samples/sample_resume.pdf; the second isn't, so the proof check drops it and the screen
+# shows "1 proof line removed".
+TEXTS = {
+    "experience": (
+        "From your resume, you have **hands-on backend experience**: you built REST APIs in "
+        "Python with FastAPI and shipped services with Docker on AWS.\n\n"
+        "- Strongest match: Python and FastAPI\n- Worth adding: more on testing at scale"
+    ),
+    "skill_gaps": (
+        "You're close on this one. The gaps are listed below; your **FastAPI and Docker** "
+        "work carries over to the rest."
+    ),
+    "interview_prep": (
+        "Be ready to walk through:\n\n- the REST APIs you built with FastAPI\n"
+        "- how you shipped them with Docker on AWS\n- one testing story, start to end"
+    ),
+    "compare_jobs": "Going by the scores below, the **first job** fits you best.",
+}
+PROOF = [
+    "Built REST APIs in Python with FastAPI, used by 40 partner banks.",
+    "Led a team of 40 engineers at NASA.",
+]
+
+
+def reply_for(question_type: str) -> AnswerReply:
+    return AnswerReply(
+        answer=TEXTS.get(question_type, TEXTS["experience"]), proof_lines=PROOF, not_found=False
+    )
+
+
+class Streamed:
+    """Like core.answer.AnswerStream: iterate for the text, then `result`."""
+
+    def __init__(self, facts, delay: float):
+        self.facts, self.delay = facts, delay
+        self.result = None
+
+    def __iter__(self):
+        reply = reply_for(self.facts.question_type)
+        words = reply.answer.split(" ")
+        for i, word in enumerate(words):
+            time.sleep(self.delay)
+            yield word if i == len(words) - 1 else word + " "
+        self.result = finish(reply, self.facts)
+
+
+class StreamingAnswerer:
+    def __init__(self, delay: float):
+        self.delay = delay
+
+    def __call__(self, question, history, facts):
+        if "fail" in question.lower():
+            raise FormError(BAD_ANSWER)
+        return Streamed(facts, self.delay)
+
+
+def make_app(slow: float = 0.0, fail_matches: int = 0, word_delay: float = 0.05):
     return create_app(
         filler=FakeFiller(says={DISAGREE: "job_post"}),
         matcher=SlowMatcher(slow, fail_matches),
         embedder=no_embed,
-        sorter=FakeSorter(),
-        answerer=FakeAnswerer(),
+        sorter=FakeSorter(says=SORTS),
+        answerer=StreamingAnswerer(word_delay),
         warm_up=False,
     )
 
@@ -61,6 +136,7 @@ if __name__ == "__main__":
     ap.add_argument("port", nargs="?", type=int, default=8010)
     ap.add_argument("--slow", type=float, default=0.0)
     ap.add_argument("--fail-matches", type=int, default=0)
+    ap.add_argument("--word-delay", type=float, default=0.05)
     args = ap.parse_args()
-    app = make_app(args.slow, args.fail_matches)
+    app = make_app(args.slow, args.fail_matches, args.word_delay)
     uvicorn.run(app, host="127.0.0.1", port=args.port, workers=1)

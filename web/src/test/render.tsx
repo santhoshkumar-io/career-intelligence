@@ -39,3 +39,23 @@ export function sseBody(events: [string, unknown][]): ReadableStream<Uint8Array>
 export function errorBody(code: string, message: string, retry: number | null = null) {
   return { error: { code, message, retry_after_seconds: retry, request_id: 'req-1' } }
 }
+
+/** An SSE body the test feeds one event at a time, to see the text grow. */
+export function liveSse() {
+  const enc = new TextEncoder()
+  let ctrl: ReadableStreamDefaultController<Uint8Array> | null = null
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      ctrl = c
+    },
+  })
+  return {
+    stream,
+    send(name: string, data: unknown) {
+      ctrl?.enqueue(enc.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`))
+    },
+    close() {
+      ctrl?.close()
+    },
+  }
+}
